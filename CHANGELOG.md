@@ -2,6 +2,39 @@
 
 Newest first. Older notes: `CHANGELOG_v11.md`, `CHANGELOG_v10.md`.
 
+## v12.10 — Consistent next-dose time; barcode scanner fixed and learns bottles; prescriptions save again
+- **Adding a prescription was broken.** The prescription form called a scanner
+  function that didn't exist, which stopped the form's Save button from working.
+  This was a long-standing bug.
+- **The barcode list was not real.** The built-in codes were invented: Calpol and
+  Nurofen were listed under the same manufacturer prefix, and some names didn't match
+  any medicine in the list. They have been removed. The only built-in code is
+  Nurofen for Children Strawberry 200 ml (5000158069848), taken from a real scan.
+- **Learns bottles.** When a barcode isn't recognised, the scanner asks "Which
+  medicine is this?" once and remembers the answer, so the next scan selects it
+  automatically. Learned codes are included in backups.
+- **Scanning stops after the first read.** It used to keep beeping and saving the
+  same code every half second.
+- **One "next dose" time everywhere.** Medicine cards, quick stats, reminders and
+  the WhatsApp summary used to show the last dose plus the interval only, which
+  could be earlier than the 24-hour limit allowed (e.g. "Next: 20:00" when the
+  3-dose limit meant 22:47). They now all show the later of the interval and the
+  24-hour dose and mg/kg limits, matching the meter.
+- **Breathing-rate timer rebuilt (tap to count).** The old timer wrote "count × 2"
+  into the RR field when it finished. If the small Count box was empty, that
+  overwrote a typed rate with 0. Stopping early also still multiplied by 2. Now a
+  large button is tapped once per breath, the rate uses the time actually elapsed,
+  and the RR field is left unchanged if nothing was counted or the timer was
+  stopped before 10 seconds. When the 30 seconds are up the phone vibrates
+  (Android), and the cursor moves to the RR field so the rate can be checked.
+- **Charts only plot real readings.** A saved value of 0 (e.g. a respiratory rate
+  of 0/min) is no longer drawn. A 0 entered for heart or respiratory rate is saved
+  as "not recorded".
+- **Chart lines no longer overshoot the readings.** Lines pass through each reading
+  without bulging above or below it (monotone interpolation).
+- One scanner is now shared by the record and prescription forms. The fallback
+  scanner for iPhones is pinned to a fixed version (@zxing/library 0.21.3).
+
 ## v12.9 — Dose suggestions follow the pack label (safety fix)
 - **Suggested doses could be higher than the pack.** The old tables picked a dose
   from invented weight bands, not the pack's age bands. Examples: Nurofen 15 ml at
