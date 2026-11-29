@@ -337,7 +337,7 @@
             <i data-lucide="upload"></i> Restore from backup
           </button>
         </div>
-        <input id="restoreFileInput" type="file" accept=".json,application/json" class="hidden">
+        <input id="restoreFileInput" type="file" class="hidden"><!-- v12.12: no type filter: WhatsApp often saves .json without a JSON type -->
         <p class="text-xs text-gray-600 mt-2">Saves everything (children, records, prescriptions and photos) to one file. Keep it in Google Drive, iCloud or email. Restoring only adds what's missing; it never overwrites or duplicates.</p>
       </div>
       
@@ -809,6 +809,7 @@ const PARACETAMOL_120_LABEL = {
   source: 'Pack label (paracetamol 120mg/5ml)',
   frequency: 'Up to 4 times in 24 hours, at least 4 hours apart',
   tooOld: 'Over 6 years: use a 6+ paracetamol (250mg/5ml), e.g. Calpol Six Plus.',
+  overAgeEquivalent: 'Calpol Six Plus (250mg/5ml)', // v12.12: same mg as the 6+ pack dose
   bands: [
     { minAgeM: 2, maxAgeM: 3, dose: 2.5, ageLabel: '2–3 months', minWeight: 4, caution:
       'Only for fever after vaccination, if born after 37 weeks and over 4 kg. A second dose may be given after 4–6 hours; speak to a doctor or pharmacist if more is needed.' },
@@ -910,7 +911,7 @@ if (typeof lucide === 'undefined') {
 
 /* Release info: update these two lines (only) for each release.
    The header badge and date are filled in from here. */
-const APP_VERSION = '12.11';
+const APP_VERSION = '12.12';
 const APP_RELEASE_DATE = 'November 2026';
 
 const STORAGE_KEYS = {
@@ -1200,6 +1201,24 @@ function getPackRecommendedDose(medName, child) {
   }
   const first = label.bands[0], last = label.bands[label.bands.length - 1];
   let band = label.bands.find(b => ageM >= b.minAgeM && ageM < b.maxAgeM);
+  // v12.12: Older children on an infant strength (only bottle at home, or preferred
+  // taste): give the same paracetamol as the 6+ pack dose, measured in this liquid.
+  if (!band && ageM >= last.maxAgeM && label.overAgeEquivalent) {
+    const eqLabel = PACK_DOSING[label.overAgeEquivalent];
+    const eqBand = eqLabel && eqLabel.bands.find(b => ageM >= b.minAgeM && ageM < b.maxAgeM);
+    const eqMed = getMedicineByName(label.overAgeEquivalent);
+    const thisMgPerMl = parseConcentration(med.concentration);
+    const eqMgPerMl = eqMed && parseConcentration(eqMed.concentration);
+    if (eqBand && thisMgPerMl && eqMgPerMl) {
+      const eqMg = eqBand.dose * eqMgPerMl;
+      const ml = Math.floor((eqMg / thisMgPerMl) * 2) / 2; // round down to 0.5 ml
+      band = {
+        dose: ml,
+        ageLabel: `${eqBand.ageLabel}, 6+ dose`,
+        caution: `This pack covers up to 6 years. ${ml} ml of ${med.concentration} is ${Math.round(ml * thisMgPerMl)} mg, the same paracetamol as the 6+ pack dose (${eqBand.dose} ml of ${eqMed.concentration} = ${Math.round(eqMg)} mg). A 6+ strength means less liquid.`
+      };
+    }
+  }
   if (!band) {
     return { status: 'none', message: ageM < first.minAgeM
       ? (label.tooYoung || 'Not recommended at this age on the pack. Ask your GP or pharmacist.')
@@ -4161,7 +4180,7 @@ function stopBarcodeScanning() {
   }
 }
 
-function startBarcodeDetection(video, onCode) {
+function startBarcodeDetection(video, onCode, formats = ['ean_13', 'ean_8', 'upc_a', 'upc_e']) {
   let done = false;
   const found = (code) => {
     if (done || !code) return;
@@ -4171,7 +4190,7 @@ function startBarcodeDetection(video, onCode) {
   };
   // Native detector (Chrome on Android)
   if ('BarcodeDetector' in window) {
-    const detector = new BarcodeDetector({ formats: ['ean_13', 'ean_8', 'upc_a', 'upc_e'] });
+    const detector = new BarcodeDetector({ formats });
     barcodeDetectionInterval = setInterval(async () => {
       try {
         const codes = await detector.detect(video);
@@ -4191,12 +4210,7 @@ function startBarcodeDetection(video, onCode) {
       console.error('ZXing failed:', e);
     }
   };
-  if (window.ZXing) return run();
-  const script = document.createElement('script');
-  script.src = ZXING_URL;
-  script.onload = run;
-  script.onerror = () => alert('Barcode scanning needs an internet connection the first time on this device. Please select the medicine manually.');
-  document.head.appendChild(script);
+  loadZXing().then(run).catch(() => alert('Scanning needs an internet connection the first time on this device.'));
 }
 
 // Wire up a scan button + scanner overlay to a medication <select>
@@ -4419,6 +4433,9 @@ async function shareDataQR(childId) {
         <button id="btnShareWhatsApp" class="w-full bg-green-600 text-white px-4 py-2 rounded flex items-center justify-center gap-2 hover:bg-green-700">
           <i data-lucide="message-circle"></i> Share via WhatsApp
         </button>
+        <button id="btnShareFile" class="w-full bg-[#004680] text-white px-4 py-2 rounded flex items-center justify-center gap-2 hover:opacity-90">
+          <i data-lucide="file-plus"></i> Send as file (most reliable)
+        </button>
         <button id="btnCopyLink" class="w-full bg-blue-600 text-white px-4 py-2 rounded flex items-center justify-center gap-2 hover:bg-blue-700">
           <i data-lucide="copy"></i> Copy Share Link
         </button>
@@ -4447,9 +4464,8 @@ async function shareDataQR(childId) {
         const message = `📱 *Dosed Health Data*\n\n` +
           `I'm sharing ${child.name}'s health records with you.\n\n` +
           `To import:\n` +
-          `1. Open this link: ${shareUrl}\n` +
-          `2. Or scan the QR code\n` +
-          `3. Data will be imported automatically\n\n` +
+          `Open this link: ${shareUrl}\n\n` +
+          `If it opens in the browser instead of the Dosed app: copy the link, open Dosed → Import → Paste a share link.\n\n` +
           `Includes:\n` +
           `✅ Profile information\n` +
           `✅ Last 50 health records\n` +
@@ -4457,6 +4473,28 @@ async function shareDataQR(childId) {
           `_Exported from Dosed app_`;
         
         window.open(`https://wa.me/?text=${encodeURIComponent(message)}`, '_blank');
+      };
+    }
+    
+    // v12.12: Send as a .json file (works for iPhone and Android recipients)
+    const btnFile = document.getElementById('btnShareFile');
+    if (btnFile) {
+      btnFile.onclick = async () => {
+        const fname = `dosed-${child.name.normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^A-Za-z0-9]+/g, '_')}-${new Date().toISOString().slice(0, 10)}.json`;
+        const blob = new Blob([JSON.stringify({ app: 'Dosed', type: 'share', ...shareData })], { type: 'application/json' });
+        try {
+          const f = new File([blob], fname, { type: 'application/json' });
+          if (navigator.canShare && navigator.canShare({ files: [f] })) {
+            await navigator.share({ files: [f], title: `Dosed: ${child.name}`, text: `Dosed health data for ${child.name}. To import: open Dosed → Import → "Open a QR picture or Dosed file".` });
+            return;
+          }
+        } catch (err) {
+          if (err && err.name === 'AbortError') return;
+        }
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url; a.download = fname; document.body.appendChild(a); a.click(); a.remove();
+        setTimeout(() => URL.revokeObjectURL(url), 10000);
       };
     }
     
@@ -4589,6 +4627,130 @@ function planImport(shareData) {
   };
 }
 
+/* v12.12: Getting shared data in.
+   A QR picture or a .json file received on WhatsApp can now be opened from
+   Import (or shared straight to Dosed on Android). */
+function findImportTokenInText(text) {
+  const m = String(text || '').match(/[#?&]import=([A-Za-z0-9._%~+\/=-]+)/);
+  if (!m) return null;
+  try { return decodeURIComponent(m[1]); } catch (e) { return m[1]; }
+}
+
+function loadZXing() {
+  if (window.ZXing) return Promise.resolve();
+  return new Promise((resolve, reject) => {
+    const script = document.createElement('script');
+    script.src = ZXING_URL;
+    script.onload = () => resolve();
+    script.onerror = () => reject(new Error('Could not load the scanner (needs internet the first time).'));
+    document.head.appendChild(script);
+  });
+}
+
+async function decodeQrFromImage(file) {
+  if ('BarcodeDetector' in window) {
+    try {
+      const formats = await BarcodeDetector.getSupportedFormats();
+      if (formats.includes('qr_code')) {
+        const bitmap = await createImageBitmap(file);
+        const found = await new BarcodeDetector({ formats: ['qr_code'] }).detect(bitmap);
+        if (found.length) return found[0].rawValue;
+      }
+    } catch (e) { /* fall back to ZXing */ }
+  }
+  await loadZXing();
+  const url = URL.createObjectURL(file);
+  try {
+    const result = await new ZXing.BrowserQRCodeReader().decodeFromImageUrl(url);
+    return result && (result.getText ? result.getText() : result.text);
+  } catch (e) {
+    return null;
+  } finally {
+    URL.revokeObjectURL(url);
+  }
+}
+
+// Open anything Dosed can read: a QR picture, a shared-child .json, a backup .json,
+// or a text file / message containing a share link.
+async function importDosedFile(file) {
+  if (!file) return;
+  if ((file.type || '').startsWith('image/') || /\.(png|jpe?g|webp|gif|heic)$/i.test(file.name || '')) {
+    const text = await decodeQrFromImage(file);
+    const token = findImportTokenInText(text);
+    if (!token) {
+      alert("❌ Couldn't find a Dosed QR code in that picture. Try a clearer screenshot, or use the link or file instead.");
+      return;
+    }
+    return importFromToken(token);
+  }
+  let text = '';
+  try { text = await file.text(); } catch (e) {}
+  let obj = null;
+  try { obj = JSON.parse(text); } catch (e) {}
+  if (obj && obj.app === 'Dosed' && Array.isArray(obj.children)) return restoreFromFile(file);
+  if (obj && obj.child && typeof obj.child === 'object') return importSharePayload(obj);
+  const token = findImportTokenInText(text);
+  if (token) return importFromToken(token);
+  alert('❌ That file is not a Dosed file. Choose a Dosed backup, a shared child file (.json) or a QR picture.');
+}
+
+// Live QR scan with the camera (e.g. a QR on another phone's screen)
+async function scanQrWithCamera() {
+  const overlay = document.createElement('div');
+  overlay.className = 'fixed inset-0 bg-black bg-opacity-80 flex items-center justify-center z-50 p-4';
+  overlay.innerHTML = `
+    <div class="bg-white rounded-lg p-4 w-full max-w-md">
+      <div class="flex justify-between items-center mb-3">
+        <h3 class="font-semibold">Scan a Dosed QR code</h3>
+        <button type="button" class="qr-close text-gray-600 text-xl" aria-label="Close">✖</button>
+      </div>
+      <video class="w-full rounded bg-black" playsinline muted></video>
+      <p class="text-xs text-gray-600 mt-2">Point the camera at the QR code on the other phone's screen.</p>
+    </div>`;
+  document.body.appendChild(overlay);
+  const close = () => { stopBarcodeScanning(); overlay.remove(); };
+  overlay.querySelector('.qr-close').onclick = close;
+  const video = overlay.querySelector('video');
+  try {
+    barcodeStream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment' } });
+    video.srcObject = barcodeStream;
+    video.play().catch(() => {});
+    startBarcodeDetection(video, (text) => {
+      close();
+      const token = findImportTokenInText(text);
+      if (!token) { alert("❌ That QR code isn't a Dosed share code."); return; }
+      importFromToken(token);
+    }, ['qr_code']);
+  } catch (e) {
+    close();
+    alert('Camera access denied or not available. Use "Open a QR picture or Dosed file" instead.');
+  }
+}
+
+// v12.12: Android share target. sw.js stores what was shared (WhatsApp → Share
+// → Dosed) and opens the app with ?shared=1; process it here.
+async function processShareInbox() {
+  const params = new URLSearchParams(location.search);
+  if (!params.has('shared')) return;
+  history.replaceState({}, document.title, location.pathname);
+  if (!('caches' in window)) return;
+  const cache = await caches.open('share-inbox-dosed');
+  const keys = await cache.keys();
+  for (const req of keys) {
+    const res = await cache.match(req);
+    await cache.delete(req);
+    if (!res) continue;
+    if (req.url.endsWith('/inbox/text')) {
+      const token = findImportTokenInText(await res.text());
+      if (token) await importFromToken(token);
+      continue;
+    }
+    const blob = await res.blob();
+    const name = decodeURIComponent(res.headers.get('X-Filename') || 'shared');
+    await importDosedFile(new File([blob], name, { type: blob.type }));
+  }
+}
+
 async function importDataFromURL() {
   const importData = getImportTokenFromUrl(window.location.href);
   
@@ -4596,9 +4758,26 @@ async function importDataFromURL() {
   
   // Clean URL straight away so a refresh doesn't re-prompt
   window.history.replaceState({}, document.title, window.location.pathname);
-  
+  await importFromToken(importData);
+}
+
+// v12.12: import from a share token (link, QR code or pasted text)
+async function importFromToken(token) {
+  let shareData;
   try {
-    const shareData = sanitizeImported(await decodeSharePayload(importData));
+    shareData = await decodeSharePayload(token);
+  } catch (error) {
+    console.error('Import error:', error);
+    alert('❌ Failed to import data. The share link may be invalid or corrupted.');
+    return;
+  }
+  return importSharePayload(shareData);
+}
+
+// v12.12: import one shared child (from a link, QR code or a shared .json file)
+async function importSharePayload(rawShareData) {
+  try {
+    const shareData = sanitizeImported(rawShareData);
     if (!shareData || !shareData.child || typeof shareData.child.name !== 'string') {
       throw new Error('Missing child profile');
     }
@@ -4861,10 +5040,17 @@ function openImportDataModal() {
       </div>
       
       <div class="space-y-3">
-        <h4 class="font-semibold">Method 1: Scan QR Code</h4>
+ <h4 class="font-semibold">Scan a QR code on another phone</h4>
         <button id="btnScanQR" class="w-full bg-purple-600 text-white px-4 py-2 rounded flex items-center justify-center gap-2 hover:bg-purple-700">
-          <i data-lucide="camera"></i> Scan QR Code
+          <i data-lucide="camera"></i> Scan QR code with camera
         </button>
+        
+        <h4 class="font-semibold pt-2">Received on WhatsApp?</h4>
+        <p class="text-xs text-gray-600">Save the QR picture or the .json file to your phone first (in WhatsApp: open it → ⋮ → Save / Download). On Android you can also tap Share → Dosed.</p>
+        <button id="btnImportFile" class="w-full bg-green-600 text-white px-4 py-2 rounded flex items-center justify-center gap-2 hover:bg-green-700">
+          <i data-lucide="upload"></i> Open a QR picture or Dosed file
+        </button>
+        <input id="importFileInput" type="file" class="hidden">
         
         <div class="relative">
           <div class="absolute inset-0 flex items-center">
@@ -4875,7 +5061,7 @@ function openImportDataModal() {
           </div>
         </div>
         
-        <h4 class="font-semibold">Method 2: Paste Share Link</h4>
+        <h4 class="font-semibold">Paste a share link</h4>
         <input id="importLink" type="text" placeholder="Paste share link here..." class="w-full border rounded px-3 py-2">
         <button id="btnImportFromLink" class="w-full bg-blue-600 text-white px-4 py-2 rounded flex items-center justify-center gap-2 hover:bg-blue-700">
           <i data-lucide="upload"></i> Import from Link
@@ -4892,8 +5078,16 @@ function openImportDataModal() {
   openModal(html, () => {});
   
   document.getElementById('btnScanQR').onclick = () => {
-    alert('📷 QR Code scanning:\n\n1. Use your phone\'s camera app\n2. Point at the QR code\n3. Tap the notification to open the link\n4. Data will import automatically');
     closeModal();
+    scanQrWithCamera();
+  };
+  document.getElementById('btnImportFile').onclick = () => document.getElementById('importFileInput').click();
+  document.getElementById('importFileInput').onchange = async (e) => {
+    const file = e.target.files && e.target.files[0];
+    e.target.value = '';
+    if (!file) return;
+    closeModal();
+    await importDosedFile(file);
   };
   
   document.getElementById('btnImportFromLink').onclick = () => {
@@ -4985,7 +5179,7 @@ document.getElementById('btnRestoreBackup').onclick = () => document.getElementB
 document.getElementById('restoreFileInput').onchange = async (e) => {
   const file = e.target.files && e.target.files[0];
   e.target.value = '';
-  if (file) await restoreFromFile(file);
+  if (file) await importDosedFile(file);
 };
 // Existing data with no change timestamp yet (pre-v12.8): treat as changed now
 if (!lsGetNum(BACKUP_KEYS.changed) && state.records.length) lsSet(BACKUP_KEYS.changed, Date.now());
@@ -5010,6 +5204,7 @@ document.getElementById('appReleaseDate').textContent = APP_RELEASE_DATE;
 
 // Check for import data in URL (also when a share link is opened while the app is already open)
 importDataFromURL();
+processShareInbox().catch(e => console.error('Share inbox:', e)); // v12.12: Android share target
 window.addEventListener('hashchange', () => importDataFromURL());
 
 render();

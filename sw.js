@@ -7,7 +7,7 @@
  * - Third-party libraries (versioned CDN URLs) are cache-first.
  * - Bump CACHE_VERSION on every release so old caches are cleared.
  */
-const CACHE_VERSION = 'v12.11';
+const CACHE_VERSION = 'v12.12';
 const CACHE_NAME = `dosed-${CACHE_VERSION}`;
 
 const APP_SHELL = [
@@ -87,8 +87,34 @@ async function cacheFirst(request) {
   return response;
 }
 
+// v12.12: Android share target (manifest share_target → POST /Dosed/share-target).
+// Store the shared files/text, then open the app, which imports them.
+async function handleShareTarget(request) {
+  try {
+    const form = await request.formData();
+    const inbox = await caches.open('share-inbox-dosed');
+    const scope = self.registration.scope;
+    let i = 0;
+    for (const file of form.getAll('file')) {
+      if (!file || typeof file === 'string') continue;
+      await inbox.put(new URL(`inbox/file-${Date.now()}-${i++}`, scope).href, new Response(file, {
+        headers: { 'Content-Type': file.type || 'application/octet-stream', 'X-Filename': encodeURIComponent(file.name || 'shared') }
+      }));
+    }
+    const text = [form.get('title'), form.get('text'), form.get('url')].filter(Boolean).join(' ');
+    if (text) await inbox.put(new URL('inbox/text', scope).href, new Response(text));
+    return Response.redirect(new URL('./?shared=1', scope).href, 303);
+  } catch (e) {
+    return Response.redirect(new URL('./', self.registration.scope).href, 303);
+  }
+}
+
 self.addEventListener('fetch', (event) => {
   const { request } = event;
+  if (request.method === 'POST' && new URL(request.url).pathname.endsWith('/share-target')) {
+    event.respondWith(handleShareTarget(request));
+    return;
+  }
   if (request.method !== 'GET') return;
 
   const url = new URL(request.url);

@@ -2,6 +2,29 @@
 
 Newest first. Older notes: `CHANGELOG_v11.md`, `CHANGELOG_v10.md`.
 
+## v12.12 — Sharing that actually imports; Calpol Infant for over-6s
+- **Why sharing on WhatsApp didn't import:**
+  - A QR picture sent on WhatsApp couldn't be scanned by the phone it arrived on,
+    and the old "Scan QR Code" button only showed instructions.
+  - A .json file opened in a file viewer, not Dosed, and the Restore picker hid
+    files WhatsApp saved without a JSON type.
+- **Import now offers:**
+  - **Scan QR code with camera,** built in (e.g. the QR on another phone's screen).
+  - **Open a QR picture or Dosed file:** reads a saved QR screenshot, a shared
+    child file, a backup, or a text file containing a link.
+  - **Paste a share link.**
+- **Share → "Send as file (most reliable)"** sends the child as a small .json file
+  via the share sheet. It works for iPhone and Android recipients.
+- **Android: Dosed appears in the share menu** (installed app). In WhatsApp, tap
+  the picture or file → Share → Dosed, and it imports.
+- **Restore from backup** shows every file and accepts a backup or a shared child.
+- The WhatsApp message explains what to do if the link opens in the browser instead
+  of the app.
+- **Calpol Infant / Disprol for over-6s (simple mode):** when only 120mg/5ml is at
+  home, or the child prefers it, the suggestion gives the same paracetamol as the
+  6+ pack dose, measured in 120mg/5ml (e.g. 8–10 years: 15.5 ml = 372 mg, matching
+  7.5 ml of 250mg/5ml = 375 mg). A note says the pack covers up to 6 years.
+
 ## v12.11 — Healthcare provider mode, full dose list, children ordered by use
 - **Two dosing modes** (Data Management → ⚕️ Healthcare provider mode):
   - **Simple mode (default):** doses and limits from the pack or manufacturer, e.g.

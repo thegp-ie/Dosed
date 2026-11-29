@@ -19,12 +19,38 @@
       "type": "image/svg+xml"
     }
   ],
-  "categories": ["health", "medical", "utilities"],
+  "categories": [
+    "health",
+    "medical",
+    "utilities"
+  ],
   "screenshots": [
     {
       "src": "data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 540 720'><rect fill='%23EFF6FF' width='540' height='720'/><text x='270' y='360' font-size='200' text-anchor='middle' fill='%234F46E5'>📱</text></svg>",
       "sizes": "540x720",
       "type": "image/svg+xml"
     }
-  ]
+  ],
+  "share_target": {
+    "action": "/Dosed/share-target",
+    "method": "POST",
+    "enctype": "multipart/form-data",
+    "params": {
+      "title": "title",
+      "text": "text",
+      "url": "url",
+      "files": [
+        {
+          "name": "file",
+          "accept": [
+            "application/json",
+            ".json",
+            "image/*",
+            "text/plain",
+            "application/octet-stream"
+          ]
+        }
+      ]
+    }
+  }
 }
