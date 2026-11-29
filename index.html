@@ -183,6 +183,11 @@
       </div>
     </div>
 
+    <!-- Healthcare provider mode banner (v12.11) -->
+    <div id="hcpModeBanner" class="hidden mb-4 bg-purple-50 border border-[#7B68A6] rounded-lg p-3 text-sm text-purple-900">
+      ⚕️ <strong>Healthcare provider mode:</strong> BNFC doses and limits. Not medical advice or a prescription. Turn off in Data Management.
+    </div>
+
     <!-- Backup reminder (v12.8) -->
     <div id="backupBanner" class="hidden mb-6 bg-amber-50 border border-amber-300 rounded-lg shadow p-4" role="status">
       <div class="font-semibold text-amber-900 mb-1">💾 Time to back up</div>
@@ -304,6 +309,19 @@
     <div class="bg-white rounded-lg shadow-lg p-6 mb-6">
       <div class="flex justify-between items-center mb-4">
         <h2 class="text-xl font-bold text-gray-800">Data Management</h2>
+      </div>
+      
+      <div class="mb-4 p-3 rounded-lg bg-purple-50 border border-purple-200">
+        <div class="flex items-center justify-between gap-3">
+          <div>
+            <div class="font-semibold text-gray-800">⚕️ Healthcare provider mode</div>
+            <div id="dosingModeDesc" class="text-xs text-gray-600 mt-1"></div>
+          </div>
+          <button type="button" id="toggleHcpMode" role="switch" aria-checked="false" aria-label="Healthcare provider mode"
+            class="relative shrink-0 w-14 h-8 rounded-full bg-gray-300 transition-colors">
+            <span class="absolute top-1 left-1 w-6 h-6 rounded-full bg-white shadow transition-transform"></span>
+          </button>
+        </div>
       </div>
       
       <div class="mb-4 p-3 rounded-lg bg-blue-50 border border-blue-200">
@@ -460,9 +478,22 @@ const INGREDIENT_LIMITS = {
     absoluteMaxSingleMg: 400,
     absoluteMaxDailyMg: 1200,
     minAgeMonths: 3,             // post-immunisation fever; otherwise 6 months
-    minWeightKg: 5
+    minWeightKg: 5,
+    // v12.11 healthcare provider mode (BNFC 2020–21): daily max may be given in
+    // 3–4 divided doses; max 30 mg/kg/day; max 2.4 g/day from 7 years
+    hcpMaxDailyDoses: 4,
+    hcpAbsoluteMaxDailyMg: 2400
   }
 };
+
+/* v12.11: Dosing mode.
+   'simple' (default): pack / manufacturer label doses and limits.
+   'hcp': healthcare provider mode, BNFC 2020–21 doses. Opt-in with a warning. */
+const DOSING_MODE_KEY = 'dosed_dosing_mode';
+function getDosingMode() {
+  try { return localStorage.getItem(DOSING_MODE_KEY) === 'hcp' ? 'hcp' : 'simple'; } catch (e) { return 'simple'; }
+}
+function isHcpMode() { return getDosingMode() === 'hcp'; }
 
 // Legacy per-product volume caps. Retained ONLY as a fallback for children with
 // no recorded weight, where mg/kg cannot be computed.
@@ -546,8 +577,8 @@ function getIngredientLimitsForChild(generic, weightKg) {
   return {
     generic, label: base.label,
     maxSingleMg: Math.min(base.mgPerKgPerDose * w, base.absoluteMaxSingleMg),
-    maxDailyMg: Math.min(base.mgPerKgPerDay * w, base.absoluteMaxDailyMg),
-    maxDailyDoses: base.maxDailyDoses,
+    maxDailyMg: Math.min(base.mgPerKgPerDay * w, (isHcpMode() && base.hcpAbsoluteMaxDailyMg) || base.absoluteMaxDailyMg),
+    maxDailyDoses: (isHcpMode() && base.hcpMaxDailyDoses) || base.maxDailyDoses,
     minInterval: base.minInterval,
     minAgeMonths: base.minAgeMonths,
     minWeightKg: base.minWeightKg,
@@ -879,7 +910,7 @@ if (typeof lucide === 'undefined') {
 
 /* Release info: update these two lines (only) for each release.
    The header badge and date are filled in from here. */
-const APP_VERSION = '12.10';
+const APP_VERSION = '12.11';
 const APP_RELEASE_DATE = 'November 2026';
 
 const STORAGE_KEYS = {
@@ -1062,9 +1093,97 @@ function calculateNextDoseISO(frequency) {
   return now.toISOString();
 }
 
+/* v12.11: BNFC 2020–21 oral doses (pain / pyrexia with discomfort), used only
+   in healthcare provider mode. Doses in mg; converted to ml for the product.
+   Age bands: minAgeM inclusive, maxAgeM exclusive (months). */
+const BNFC_DOSING = {
+  ibuprofen: {
+    source: 'BNFC 2020–21, ibuprofen by mouth',
+    daily: 'Max 30 mg/kg a day, which may be given in 3–4 divided doses',
+    bands: [
+      { minAgeM: 1, maxAgeM: 3, mgPerKg: 5, ageLabel: '1–2 months', frequency: '3–4 times a day' },
+      { minAgeM: 3, maxAgeM: 6, mg: 50, ageLabel: '3–5 months', frequency: '3 times a day' },
+      { minAgeM: 6, maxAgeM: 12, mg: 50, ageLabel: '6–11 months', frequency: '3–4 times a day' },
+      { minAgeM: 12, maxAgeM: 48, mg: 100, ageLabel: '1–3 years', frequency: '3 times a day' },
+      { minAgeM: 48, maxAgeM: 84, mg: 150, ageLabel: '4–6 years', frequency: '3 times a day' },
+      { minAgeM: 84, maxAgeM: 120, mg: 200, ageLabel: '7–9 years', frequency: '3 times a day (max 2.4 g a day)' },
+      { minAgeM: 120, maxAgeM: 144, mg: 300, ageLabel: '10–11 years', frequency: '3 times a day (max 2.4 g a day)' },
+      { minAgeM: 144, maxAgeM: 216, mg: 300, mgMax: 400, mgLabel: '300–400 mg', ageLabel: '12–17 years', frequency: '3–4 times a day' }
+    ]
+  },
+  paracetamol: {
+    source: 'BNFC 2020–21, paracetamol by mouth',
+    daily: 'Maximum 4 doses in 24 hours',
+    bands: [
+      { minAgeM: 1, maxAgeM: 3, mg: 30, mgMax: 60, mgLabel: '30–60 mg', ageLabel: '1–2 months', frequency: 'Every 8 hours as required (max 60 mg/kg a day)' },
+      { minAgeM: 3, maxAgeM: 6, mg: 60, ageLabel: '3–5 months', frequency: 'Every 4–6 hours' },
+      { minAgeM: 6, maxAgeM: 24, mg: 120, ageLabel: '6–23 months', frequency: 'Every 4–6 hours' },
+      { minAgeM: 24, maxAgeM: 48, mg: 180, ageLabel: '2–3 years', frequency: 'Every 4–6 hours' },
+      { minAgeM: 48, maxAgeM: 72, mg: 240, ageLabel: '4–5 years', frequency: 'Every 4–6 hours' },
+      { minAgeM: 72, maxAgeM: 96, mg: 240, mgMax: 250, mgLabel: '240–250 mg', ageLabel: '6–7 years', frequency: 'Every 4–6 hours' },
+      { minAgeM: 96, maxAgeM: 120, mg: 360, mgMax: 375, mgLabel: '360–375 mg', ageLabel: '8–9 years', frequency: 'Every 4–6 hours' },
+      { minAgeM: 120, maxAgeM: 144, mg: 480, mgMax: 500, mgLabel: '480–500 mg', ageLabel: '10–11 years', frequency: 'Every 4–6 hours' },
+      { minAgeM: 144, maxAgeM: 192, mg: 480, mgMax: 750, mgLabel: '480–750 mg', ageLabel: '12–15 years', frequency: 'Every 4–6 hours' },
+      { minAgeM: 192, maxAgeM: 216, mg: 500, mgMax: 1000, mgLabel: '0.5–1 g', ageLabel: '16–17 years', frequency: 'Every 4–6 hours' }
+    ]
+  }
+};
+
+// v12.11: Suggested dose for the current dosing mode.
+function getRecommendedDose(medName, child) {
+  const pack = getPackRecommendedDose(medName, child);
+  if (!isHcpMode() || !pack || pack.status === 'rx') return pack;
+  const med = getMedicineByName(medName);
+  const g = med && med.generic && med.generic.toLowerCase();
+  const table = g && BNFC_DOSING[g];
+  const mgPerMl = med && parseConcentration(med.concentration);
+  if (!table || !mgPerMl) {
+    if (pack && pack.status === 'ok') pack.notes.unshift('No BNFC table in Dosed for this medicine: pack dose shown.');
+    return pack;
+  }
+  const ageM = getChildAgeMonths(child);
+  if (ageM === null) return { status: 'none', message: "Add this child's date of birth to see the BNFC dose." };
+  // Don't suggest a product below its own pack age (e.g. a 6+ strength for a baby)
+  const packLabel = PACK_DOSING[medName];
+  if (packLabel && ageM < packLabel.bands[0].minAgeM && packLabel.tooYoung) {
+    return { status: 'none', message: packLabel.tooYoung };
+  }
+  const band = table.bands.find(b => ageM >= b.minAgeM && ageM < b.maxAgeM);
+  if (!band) return { status: 'none', message: 'Outside the BNFC age bands in Dosed. Check the current BNFC.' };
+  const w = parseFloat(child.weight);
+  let mg = band.mg;
+  if (band.mgPerKg) {
+    if (!(w > 0)) return { status: 'none', message: `BNFC dose at ${band.ageLabel} is ${band.mgPerKg} mg/kg: add this child's weight.` };
+    mg = band.mgPerKg * w;
+  }
+  // Practical volume: the smallest 0.5 ml step within the BNFC mg range;
+  // otherwise round the dose down to 0.1 ml.
+  const minMl = mg / mgPerMl;
+  const maxMl = (band.mgMax || mg) / mgPerMl;
+  const step = Math.ceil(minMl * 2 - 1e-9) / 2;
+  const ml = step <= maxMl + 1e-9 ? step : Math.floor(minMl * 10) / 10;
+  mg = ml * mgPerMl;
+  const notes = ['Healthcare provider mode: BNFC dose. Not medical advice or a prescription.'];
+  const warnings = [];
+  if (band.mgLabel) notes.push(`BNFC range at this age: ${band.mgLabel}.`);
+  notes.push(table.daily + '.');
+  if (pack.status === 'ok' && pack.dose < ml) notes.push(`This is more than the pack dose for this product (${pack.dose} ${pack.unit}).`);
+  if (pack.status === 'none') notes.push(`Pack: ${pack.message}`);
+  (pack.warnings || []).filter(x => /weight/.test(x)).forEach(x => warnings.push(x));
+  if (w > 0 && INGREDIENT_LIMITS[g]) {
+    const perDoseMax = INGREDIENT_LIMITS[g].mgPerKgPerDose * w;
+    if (mg > perDoseMax + 0.5) warnings.push(`${Math.round(mg)} mg is more than ${INGREDIENT_LIMITS[g].mgPerKgPerDose} mg/kg for ${w} kg (${Math.round(perDoseMax)} mg).`);
+  }
+  return {
+    status: 'ok', dose: ml, unit: 'ml', mg: Math.round(mg),
+    ageLabel: band.ageLabel, frequency: band.frequency, source: table.source,
+    notes, warnings, interval: med.interval || 4, hcp: true
+  };
+}
+
 // v12.9: Suggested dose from the pack label for this child (see PACK_DOSING).
 // Returns { status: 'ok' | 'rx' | 'none', ... } so the UI can always explain itself.
-function getRecommendedDose(medName, child) {
+function getPackRecommendedDose(medName, child) {
   const med = getMedicineByName(medName);
   if (!med) return null;
   if (PRESCRIPTION_ONLY.has(medName)) {
@@ -1151,11 +1270,12 @@ function renderDoseSuggestionHTML(rec, child, buttonId) {
   }
   return `
     <div class="text-xs text-gray-600 mb-1">${who}</div>
-    <div>${rec.dose} ${rec.unit} <span class="font-normal">(pack: ${escapeHtml(rec.ageLabel)}${rec.weightLabel ? `, ${escapeHtml(rec.weightLabel)}` : ''})</span></div>
+    ${rec.hcp ? '<div class="text-xs font-semibold text-[#7B68A6] mb-1">⚕️ Healthcare provider mode (BNFC)</div>' : ''}
+    <div>${rec.dose} ${rec.unit}${rec.mg ? ` (${rec.mg} mg)` : ''} <span class="font-normal">(${rec.hcp ? 'BNFC' : 'pack'}: ${escapeHtml(rec.ageLabel)}${rec.weightLabel ? `, ${escapeHtml(rec.weightLabel)}` : ''})</span></div>
     ${rec.frequency ? `<div class="text-sm mt-1">${escapeHtml(rec.frequency)}</div>` : ''}
     ${rec.notes.map(n => `<div class="text-xs mt-1 text-gray-700 font-normal">ℹ️ ${escapeHtml(n)}</div>`).join('')}
     ${rec.warnings.map(n => `<div class="text-xs mt-1 text-red-700 font-semibold">⚠️ ${escapeHtml(n)}</div>`).join('')}
-    <div class="text-xs mt-1 text-gray-500 font-normal">Always check the dose on your pack. ${escapeHtml(rec.source)}.</div>
+    <div class="text-xs mt-1 text-gray-500 font-normal">${rec.hcp ? 'Check the current BNFC.' : 'Always check the dose on your pack.'} ${escapeHtml(rec.source)}.</div>
     <button id="${buttonId}" class="mt-2 bg-[#004680] text-white px-3 py-1 rounded text-sm">Use This Dose</button>`;
 }
 
@@ -1483,6 +1603,12 @@ function getNextSafeDoseTime(child, med) {
   return new Date(t);
 }
 
+// v12.11: remember which "All doses this episode" lists are open across re-renders
+const openDoseLists = new Set();
+function toggleDoseList(key, open) {
+  if (open) openDoseLists.add(key); else openDoseLists.delete(key);
+}
+
 function getRecentDoses(childId, medicationName, count = 3) {
   return state.records
     .filter(r => r.childId === childId && r.medication === medicationName)
@@ -1778,7 +1904,14 @@ function renderChildren() {
     return;
   }
   
-  grid.innerHTML = state.children.map(child => {
+  // v12.11: most recently used child first (latest record), others keep their order
+  const lastUsed = (c) => state.records.reduce((m, r) => r.childId === c.id ? Math.max(m, new Date(r.timestamp).getTime() || 0) : m, 0);
+  const orderedChildren = state.children
+    .map((c, i) => ({ c, i, t: lastUsed(c) }))
+    .sort((a, b) => (b.t - a.t) || (a.i - b.i))
+    .map(x => x.c);
+  
+  grid.innerHTML = orderedChildren.map(child => {
     const records = getRecordsForChild(child.id);
     const prescriptions = getPrescriptionsForChild(child.id);
     const activeMeds = getActiveMedications(child.id);
@@ -1834,8 +1967,14 @@ function renderChildren() {
         const timeUntil = getTimeUntil(nextDose.toISOString());
         
         let statusClass, statusText, statusIcon;
-        if (timeUntil.isPast) {
-          // Overdue
+        // v12.11: paracetamol/ibuprofen are "as needed": never "overdue"
+        const asNeeded = !!INGREDIENT_LIMITS[String(med.generic || getGenericFor(med.name) || '').toLowerCase()];
+        if (timeUntil.isPast && asNeeded) {
+          statusClass = 'medication-status-ready';
+          statusText = 'Can be given now if needed';
+          statusIcon = '✓';
+        } else if (timeUntil.isPast) {
+          // Overdue (scheduled medicines, e.g. antibiotics)
           const minutesOverdue = Math.floor((now - nextDose) / (1000 * 60));
           statusClass = 'medication-status-overdue';
           statusText = `Ready now (${minutesOverdue}min overdue)`;
@@ -1865,22 +2004,37 @@ function renderChildren() {
           statusIcon = '🕐';
         }
         
-        // Get recent doses for this medication
-        const recentDoses = getRecentDoses(child.id, med.name, 3);
-        const recentDosesHTML = recentDoses.length > 1 ? `
+        // v12.11: every dose of this medicine in the last 24h, plus (collapsed)
+        // every dose since the current episode started
+        const DAY = 24 * 3600 * 1000;
+        const allDoses = state.records
+          .filter(r => r.childId === child.id && r.medication === med.name)
+          .sort((a, b) => new Date(b.timestamp) - new Date(a.timestamp));
+        const dayDoses = allDoses.filter(d => Date.now() - new Date(d.timestamp).getTime() < DAY);
+        let episodeDoses = [];
+        try {
+          const ep = findLatestEpisode(records);
+          if (ep) episodeDoses = allDoses.filter(d => new Date(d.timestamp).getTime() >= ep.start);
+        } catch (e) { /* episode helpers not ready during startup */ }
+        const sameDay = (iso) => new Date(iso).toDateString() === new Date().toDateString();
+        const doseRow = (d) => `
+          <div class="flex justify-between">
+            <span>${sameDay(d.timestamp) ? formatTime(d.timestamp) : formatDateTime(d.timestamp)}</span>
+            <span>${escapeHtml(String(d.dose || ''))}${escapeHtml(d.unit || 'ml')}${(() => { const mg = doseToMg(d.dose, d.unit, d.medication); return mg ? ` · ${Math.round(mg)} mg` : ''; })()}</span>
+          </div>`;
+        const totalMg = (list) => list.reduce((sum, d) => sum + (doseToMg(d.dose, d.unit, d.medication) || 0), 0);
+        const listKey = `${child.id}|${med.name}`;
+        const recentDosesHTML = dayDoses.length ? `
           <div class="text-xs text-gray-600 mt-2 pt-2 border-t border-gray-200">
-            <div class="font-semibold mb-1">Recent doses:</div>
-            ${recentDoses.slice(0, 3).map((d, idx) => {
-              const hoursSince = (Date.now() - new Date(d.timestamp).getTime()) / (1000 * 60 * 60);
-              const showDate = hoursSince > 24;
-              const timeDisplay = showDate ? formatDateTime(d.timestamp) : formatTime(d.timestamp);
-              return `
-                <div class="flex justify-between">
-                  <span>${idx === 0 ? 'Last' : idx === 1 ? '2nd' : '3rd'}:</span>
-                  <span>${timeDisplay} (${d.dose}${d.unit||'ml'})</span>
-                </div>
-              `;
-            }).join('')}
+            <div class="font-semibold mb-1">Doses in last 24h (${dayDoses.length})${totalMg(dayDoses) ? ` · ${Math.round(totalMg(dayDoses))} mg` : ''}:</div>
+            ${dayDoses.map(doseRow).join('')}
+            ${episodeDoses.length > dayDoses.length ? `
+              <details class="mt-2" ${openDoseLists.has(listKey) ? 'open' : ''}
+                       onclick="event.stopPropagation()"
+                       ontoggle="toggleDoseList('${escapeAttr(listKey)}', this.open)">
+                <summary class="cursor-pointer font-semibold text-blue-800">All doses this episode (${episodeDoses.length})</summary>
+                <div class="mt-1">${episodeDoses.map(doseRow).join('')}</div>
+              </details>` : ''}
           </div>
         ` : '';
         
@@ -1895,7 +2049,7 @@ function renderChildren() {
               <div class="flex-1">
                 <div class="font-semibold text-sm">${escapeHtml(med.name)}</div>
                 <div class="text-xs text-gray-600 mt-1">Last: ${formatDateTime(med.timestamp)} (${med.dose}${med.unit})</div>
-                <div class="text-xs font-semibold mt-2 ${timeUntil.isPast ? 'text-red-700' : timeUntil.hours === 0 && timeUntil.minutes <= 15 ? 'text-green-700' : timeUntil.hours === 0 && timeUntil.minutes <= 30 ? 'text-amber-700' : 'text-blue-700'}">
+                <div class="text-xs font-semibold mt-2 ${timeUntil.isPast ? (asNeeded ? 'text-green-700' : 'text-red-700') : timeUntil.hours === 0 && timeUntil.minutes <= 15 ? 'text-green-700' : timeUntil.hours === 0 && timeUntil.minutes <= 30 ? 'text-amber-700' : 'text-blue-700'}">
                   ${statusIcon} ${statusText}
                 </div>
                 ${(() => { const g = getGenericFor(med.name); return (g && INGREDIENT_LIMITS[g]) ? renderDoseMeterHTML(g, getRecordsForChild(child.id), child.weight, 0, child.id) : ''; })()}
@@ -2761,7 +2915,7 @@ function openRecordModal(childId) {
       </div>
       
       <div id="doseRecommendation" class="hidden bg-blue-50 p-3 rounded">
-        <div class="text-sm font-medium mb-1">Suggested dose (from pack label):</div>
+        <div class="text-sm font-medium mb-1">Suggested dose:</div>
         <div id="doseText" class="text-blue-900 font-semibold"></div>
       </div>
       
@@ -3240,7 +3394,7 @@ function openPrescriptionModal(childId) {
       </div>
       
       <div id="prescDoseRec" class="hidden bg-blue-50 p-3 rounded">
-        <div class="text-sm font-medium mb-1">Suggested dose (from pack label):</div>
+        <div class="text-sm font-medium mb-1">Suggested dose:</div>
         <div id="prescDoseText" class="text-blue-900 font-semibold"></div>
       </div>
       
@@ -4779,6 +4933,47 @@ function openImportDataModal() {
 document.getElementById('btnAddChild').onclick = () => openChildModal('add');
 document.getElementById('btnImportData').onclick = () => openImportDataModal();
 document.getElementById('btnClearAllData').onclick = () => clearAllData();
+// v12.11: dosing mode toggle
+function renderDosingMode() {
+  const hcp = isHcpMode();
+  const btn = document.getElementById('toggleHcpMode');
+  if (btn) {
+    btn.setAttribute('aria-checked', String(hcp));
+    btn.style.background = hcp ? '#7B68A6' : '#D1D5DB';
+    btn.firstElementChild.style.transform = hcp ? 'translateX(24px)' : 'none';
+  }
+  const desc = document.getElementById('dosingModeDesc');
+  if (desc) desc.textContent = hcp
+    ? 'On: BNFC 2020–21 doses and limits (e.g. ibuprofen up to 4 doses in 24h within 30 mg/kg/day).'
+    : 'Off (simple mode): doses and limits from the pack / manufacturer (e.g. Nurofen 3 times in 24 hours).';
+  const banner = document.getElementById('hcpModeBanner');
+  if (banner) banner.classList.toggle('hidden', !hcp);
+}
+document.getElementById('toggleHcpMode').onclick = () => {
+  if (!isHcpMode()) {
+    const ok = confirm(
+      'Healthcare provider mode\n\n' +
+      'Dosed will use BNFC (2020–21) doses and limits instead of the pack. For example, ibuprofen can be given up to 4 times in 24 hours within 30 mg/kg a day.\n\n' +
+      '• This is NOT medical advice and NOT a prescription.\n' +
+      '• Only use it if a doctor, pharmacist or nurse has recommended these doses for this child.\n' +
+      '• Always check the current BNFC.\n\n' +
+      'Turn on healthcare provider mode?'
+    );
+    if (!ok) return;
+    try { localStorage.setItem(DOSING_MODE_KEY, 'hcp'); } catch (e) {}
+  } else {
+    try { localStorage.setItem(DOSING_MODE_KEY, 'simple'); } catch (e) {}
+  }
+  renderDosingMode();
+  render();
+};
+renderDosingMode();
+
+// v12.11: refresh countdowns and meters as soon as the app is reopened
+document.addEventListener('visibilitychange', () => {
+  if (!document.hidden) { try { render(); } catch (e) {} }
+});
+
 // v12.8: backup & restore
 document.getElementById('btnBackupNow').onclick = () => backupNow();
 document.getElementById('btnBannerBackup').onclick = () => backupNow();
