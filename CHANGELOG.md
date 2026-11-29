@@ -2,7 +2,7 @@
 
 Newest first. Older notes: `CHANGELOG_v11.md`, `CHANGELOG_v10.md`.
 
-## v12.10 — Barcode scanner fixed and learns bottles; prescriptions save again
+## v12.10 — Consistent next-dose time; barcode scanner fixed and learns bottles; prescriptions save again
 - **Adding a prescription was broken.** The prescription form called a scanner
   function that didn't exist, which stopped the form's Save button from working.
   This was a long-standing bug.
@@ -15,6 +15,11 @@ Newest first. Older notes: `CHANGELOG_v11.md`, `CHANGELOG_v10.md`.
   automatically. Learned codes are included in backups.
 - **Scanning stops after the first read.** It used to keep beeping and saving the
   same code every half second.
+- **One "next dose" time everywhere.** Medicine cards, quick stats, reminders and
+  the WhatsApp summary used to show the last dose plus the interval only, which
+  could be earlier than the 24-hour limit allowed (e.g. "Next: 20:00" when the
+  3-dose limit meant 22:47). They now all show the later of the interval and the
+  24-hour dose and mg/kg limits, matching the meter.
 - One scanner is now shared by the record and prescription forms. The fallback
   scanner for iPhones is pinned to a fixed version (@zxing/library 0.21.3).
 
