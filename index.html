@@ -3106,8 +3106,9 @@ function openRecordModal(childId) {
       medicationGeneric: medObj ? medObj.generic : '',
       dose: document.getElementById('rec_dose').value,
       unit: document.getElementById('rec_unit').value,
-      heartRate: document.getElementById('rec_hr').value,
-      respRate: document.getElementById('rec_rr').value,
+      // v12.10: a reading of 0 is never real; treat it as "not recorded"
+      heartRate: parseFloat(document.getElementById('rec_hr').value) > 0 ? document.getElementById('rec_hr').value : '',
+      respRate: parseFloat(document.getElementById('rec_rr').value) > 0 ? document.getElementById('rec_rr').value : '',
       weight: document.getElementById('rec_weight').value, // Weight tracking
       notes: document.getElementById('rec_notes').value,
       photo: currentPhotoData || null // v12: Add photo if uploaded
@@ -3616,7 +3617,7 @@ function renderCharts() {
     const childRecords = allRecords.filter(r => r.childId === child.id);
     
     // Temperature dataset
-    const tempRecords = childRecords.filter(r => r.temperature);
+    const tempRecords = childRecords.filter(r => parseFloat(r.temperature) > 0); // v12.10: skip 0/blank
     if (tempRecords.length > 0) {
       const tempData = tempRecords.map(r => {
         const temp = parseFloat(r.temperature);
@@ -3630,7 +3631,7 @@ function renderCharts() {
         data: breakLineAtGaps(tempData),
         borderColor: childColors[idx % childColors.length],
         backgroundColor: childColors[idx % childColors.length] + '20',
-        tension: 0.3,
+        cubicInterpolationMode: 'monotone', // v12.10: no overshoot past real readings
         pointRadius: 4,
         pointHoverRadius: 6
       });
@@ -3648,7 +3649,7 @@ function renderCharts() {
     });
     
     // Heart Rate dataset
-    const hrRecords = childRecords.filter(r => r.heartRate);
+    const hrRecords = childRecords.filter(r => parseFloat(r.heartRate) > 0);
     if (hrRecords.length > 0) {
       hrDatasets.push({
         label: child.name + ' (bpm)',
@@ -3658,14 +3659,14 @@ function renderCharts() {
         }))),
         borderColor: childColors[idx % childColors.length],
         backgroundColor: childColors[idx % childColors.length] + '20',
-        tension: 0.3,
+        cubicInterpolationMode: 'monotone', // v12.10: no overshoot past real readings
         pointRadius: 4,
         pointHoverRadius: 6
       });
     }
     
     // Respiratory Rate dataset
-    const rrRecords = childRecords.filter(r => r.respRate);
+    const rrRecords = childRecords.filter(r => parseFloat(r.respRate) > 0);
     if (rrRecords.length > 0) {
       rrDatasets.push({
         label: child.name + ' (/min)',
@@ -3675,14 +3676,14 @@ function renderCharts() {
         }))),
         borderColor: childColors[idx % childColors.length],
         backgroundColor: childColors[idx % childColors.length] + '20',
-        tension: 0.3,
+        cubicInterpolationMode: 'monotone', // v12.10: no overshoot past real readings
         pointRadius: 4,
         pointHoverRadius: 6
       });
     }
     
     // Weight dataset
-    const weightRecords = childRecords.filter(r => r.weight);
+    const weightRecords = childRecords.filter(r => parseFloat(r.weight) > 0);
     if (weightRecords.length > 0) {
       weightDatasets.push({
         label: child.name + ' (kg)',
@@ -3692,7 +3693,7 @@ function renderCharts() {
         })),
         borderColor: childColors[idx % childColors.length],
         backgroundColor: childColors[idx % childColors.length] + '20',
-        tension: 0.3,
+        cubicInterpolationMode: 'monotone', // v12.10: no overshoot past real readings
         pointRadius: 4,
         pointHoverRadius: 6
       });

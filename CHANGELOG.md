@@ -20,6 +20,11 @@ Newest first. Older notes: `CHANGELOG_v11.md`, `CHANGELOG_v10.md`.
   could be earlier than the 24-hour limit allowed (e.g. "Next: 20:00" when the
   3-dose limit meant 22:47). They now all show the later of the interval and the
   24-hour dose and mg/kg limits, matching the meter.
+- **Charts only plot real readings.** A saved value of 0 (e.g. a respiratory rate
+  of 0/min) is no longer drawn. A 0 entered for heart or respiratory rate is saved
+  as "not recorded".
+- **Chart lines no longer overshoot the readings.** Lines pass through each reading
+  without bulging above or below it (monotone interpolation).
 - One scanner is now shared by the record and prescription forms. The fallback
   scanner for iPhones is pinned to a fixed version (@zxing/library 0.21.3).
 
