@@ -2,6 +2,26 @@
 
 Newest first. Older notes: `CHANGELOG_v11.md`, `CHANGELOG_v10.md`.
 
+## v12.11 — Healthcare provider mode, full dose list, children ordered by use
+- **Two dosing modes** (Data Management → ⚕️ Healthcare provider mode):
+  - **Simple mode (default):** doses and limits from the pack or manufacturer, e.g.
+    Nurofen up to 3 times in 24 hours.
+  - **Healthcare provider mode:** BNFC 2020–21 oral doses for paracetamol and
+    ibuprofen by age band, shown in ml and mg for the chosen product. Ibuprofen may
+    be counted up to 4 times in 24 hours within 30 mg/kg/day (max 2.4 g/day).
+    Switching it on shows a warning: not medical advice, not a prescription, only
+    use if a healthcare professional has recommended these doses. A banner shows
+    while it's on.
+  - Prescription-only medicines still get no suggestion. A strength isn't suggested
+    below its own pack age (e.g. Calpol Six Plus for a baby).
+- **Dose list:** each medicine card lists every dose in the last 24 hours with its mg
+  and the 24-hour total, plus a collapsible "All doses this episode".
+- **"Can be given now if needed"** replaces the red "Ready now (… overdue)" for
+  paracetamol and ibuprofen, which are taken as needed. Scheduled medicines such as
+  antibiotics still show overdue.
+- **Children are ordered by most recent use** (latest record first).
+- **Countdowns and meters refresh** as soon as the app is reopened.
+
 ## v12.10 — Consistent next-dose time; barcode scanner fixed and learns bottles; prescriptions save again
 - **Adding a prescription was broken.** The prescription form called a scanner
   function that didn't exist, which stopped the form's Save button from working.
