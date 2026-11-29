@@ -2835,7 +2835,7 @@ function openRecordModal(childId) {
   const rrTapCount = document.getElementById('rrTapCount');
   const rrTimerInfo = document.getElementById('rrTimerInfo');
   
-  const finishRRTimer = () => {
+  const finishRRTimer = (timeUp = false) => {
     if (!rrTimerInterval) return;
     clearInterval(rrTimerInterval);
     rrTimerInterval = null;
@@ -2843,6 +2843,18 @@ function openRecordModal(childId) {
     rrTimerText.textContent = '30s Timer';
     rrTimerBtn.classList.remove('rr-timer-active');
     rrTapBtn.classList.add('hidden');
+    // v12.10: buzz when time is up (Android; iPhones don't allow web vibration),
+    // then put the cursor in the RR field so it can be checked or corrected.
+    if (timeUp) {
+      try { if (navigator.vibrate) navigator.vibrate([300, 120, 300]); } catch (e) {}
+    }
+    setTimeout(() => {
+      try {
+        rrField.focus({ preventScroll: true });
+        rrField.select();
+        rrField.scrollIntoView({ block: 'center', behavior: 'smooth' });
+      } catch (e) {}
+    }, 50);
     if (rrTaps === 0) {
       rrTimerInfo.textContent = 'No breaths counted. RR left unchanged.';
       return;
@@ -2879,7 +2891,7 @@ function openRecordModal(childId) {
     rrTimerInterval = setInterval(() => {
       const left = Math.max(0, RR_TIMER_SECONDS - Math.floor((Date.now() - rrStartedAt) / 1000));
       rrTimerText.textContent = `Stop (${left}s)`;
-      if (left <= 0) finishRRTimer();
+      if (left <= 0) finishRRTimer(true);
     }, 250);
   };
   

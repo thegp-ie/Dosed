@@ -25,7 +25,8 @@ Newest first. Older notes: `CHANGELOG_v11.md`, `CHANGELOG_v10.md`.
   overwrote a typed rate with 0. Stopping early also still multiplied by 2. Now a
   large button is tapped once per breath, the rate uses the time actually elapsed,
   and the RR field is left unchanged if nothing was counted or the timer was
-  stopped before 10 seconds.
+  stopped before 10 seconds. When the 30 seconds are up the phone vibrates
+  (Android), and the cursor moves to the RR field so the rate can be checked.
 - **Charts only plot real readings.** A saved value of 0 (e.g. a respiratory rate
   of 0/min) is no longer drawn. A 0 entered for heart or respiratory rate is saved
   as "not recorded".
