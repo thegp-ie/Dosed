@@ -2681,14 +2681,13 @@ function openRecordModal(childId) {
                 <i data-lucide="timer" class="w-3 h-3"></i> <span id="rrTimerText">30s Timer</span>
               </button>
             </div>
-            <div class="flex gap-2">
-              <input id="rec_rr" type="number" min="0" max="100" class="flex-1 border rounded px-3 py-2" placeholder="25">
-              <input id="rr_count" type="number" min="0" max="100" class="w-20 border rounded px-3 py-2 bg-gray-50" placeholder="Count" readonly>
-            </div>
+            <input id="rec_rr" type="number" min="0" max="100" class="block w-full border rounded px-3 py-2" placeholder="25">
             <div id="rrValidation" class="text-xs mt-1 hidden"></div>
-            <div id="rrTimerInfo" class="text-xs text-purple-600 mt-1 hidden">
-              <i data-lucide="info" class="w-3 h-3 inline"></i> Count breaths for 30 seconds, then click Stop
-            </div>
+            <!-- v12.10: tap-to-count breathing timer -->
+            <button type="button" id="rrTapBtn" class="hidden mt-2 w-full bg-purple-600 text-white rounded-lg py-6 text-lg font-semibold select-none" style="touch-action: manipulation;">
+              Tap for each breath<br><span id="rrTapCount" class="text-3xl">0</span>
+            </button>
+            <div id="rrTimerInfo" class="text-xs text-purple-700 mt-1"></div>
           </label>
         </div>
         <div class="text-xs text-blue-700 mt-2">
@@ -2818,68 +2817,70 @@ function openRecordModal(childId) {
   // Initialize barcode scanner
   initBarcodeScanner();
   
-  // RR Timer (v12.1) - 30 second respiratory rate counter
+  // RR Timer (v12.10): tap once per breath for up to 30 seconds.
+  // The rate is worked out from the time actually elapsed, and the RR field is
+  // only changed when breaths were counted. (Previously it wrote count x 2,
+  // which overwrote a typed rate with 0 when the small Count box was empty,
+  // and assumed 30 seconds even when stopped early.)
+  const RR_TIMER_SECONDS = 30;
+  const RR_MIN_SECONDS = 10;
   let rrTimerInterval = null;
-  let rrTimerSeconds = 0;
-  let rrTimerActive = false;
+  let rrStartedAt = 0;
+  let rrTaps = 0;
   
   const rrTimerBtn = document.getElementById('btnRRTimer');
   const rrTimerText = document.getElementById('rrTimerText');
-  const rrCountField = document.getElementById('rr_count');
   const rrField = document.getElementById('rec_rr');
+  const rrTapBtn = document.getElementById('rrTapBtn');
+  const rrTapCount = document.getElementById('rrTapCount');
   const rrTimerInfo = document.getElementById('rrTimerInfo');
   
-  rrTimerBtn.onclick = () => {
-    if (!rrTimerActive) {
-      // Start timer
-      rrTimerActive = true;
-      rrTimerSeconds = 30;
-      rrCountField.value = '0';
-      rrCountField.readOnly = false;
-      rrCountField.focus();
-      rrTimerInfo.classList.remove('hidden');
-      rrTimerBtn.classList.add('rr-timer-active');
-      
-      rrTimerInterval = setInterval(() => {
-        rrTimerSeconds--;
-        rrTimerText.textContent = rrTimerSeconds + 's';
-        
-        if (rrTimerSeconds <= 0) {
-          // Timer complete - calculate RR
-          clearInterval(rrTimerInterval);
-          rrTimerActive = false;
-          const count = parseInt(rrCountField.value) || 0;
-          const rrPerMinute = count * 2; // 30 seconds × 2 = 1 minute
-          rrField.value = rrPerMinute;
-          rrField.dispatchEvent(new Event('input')); // Trigger validation
-          
-          rrTimerText.textContent = '30s Timer';
-          rrTimerBtn.classList.remove('rr-timer-active');
-          rrCountField.readOnly = true;
-          rrTimerInfo.classList.add('hidden');
-          
-          // Show result briefly
-          rrCountField.value = count + ' breaths';
-          setTimeout(() => {
-            rrCountField.value = '';
-          }, 3000);
-        }
-      }, 1000);
-    } else {
-      // Stop timer early
-      clearInterval(rrTimerInterval);
-      rrTimerActive = false;
-      const count = parseInt(rrCountField.value) || 0;
-      const rrPerMinute = count * 2;
-      rrField.value = rrPerMinute;
-      rrField.dispatchEvent(new Event('input'));
-      
-      rrTimerText.textContent = '30s Timer';
-      rrTimerBtn.classList.remove('rr-timer-active');
-      rrCountField.readOnly = true;
-      rrTimerInfo.classList.add('hidden');
-      rrTimerSeconds = 0;
+  const finishRRTimer = () => {
+    if (!rrTimerInterval) return;
+    clearInterval(rrTimerInterval);
+    rrTimerInterval = null;
+    const elapsed = Math.min(RR_TIMER_SECONDS, (Date.now() - rrStartedAt) / 1000);
+    rrTimerText.textContent = '30s Timer';
+    rrTimerBtn.classList.remove('rr-timer-active');
+    rrTapBtn.classList.add('hidden');
+    if (rrTaps === 0) {
+      rrTimerInfo.textContent = 'No breaths counted. RR left unchanged.';
+      return;
     }
+    if (elapsed < RR_MIN_SECONDS) {
+      rrTimerInfo.textContent = `Stopped after ${Math.round(elapsed)}s: too short to be accurate. RR left unchanged.`;
+      return;
+    }
+    const rate = Math.round(rrTaps * 60 / elapsed);
+    rrField.value = rate;
+    rrField.dispatchEvent(new Event('input')); // trigger validation
+    rrTimerInfo.textContent = `${rrTaps} breaths in ${Math.round(elapsed)}s = ${rate}/min`;
+  };
+  
+  rrTapBtn.onclick = () => {
+    if (!rrTimerInterval) return;
+    rrTaps++;
+    rrTapCount.textContent = rrTaps;
+    try { if (navigator.vibrate) navigator.vibrate(15); } catch (e) {}
+  };
+  
+  rrTimerBtn.onclick = () => {
+    if (rrTimerInterval) {
+      finishRRTimer(); // Stop early
+      return;
+    }
+    rrTaps = 0;
+    rrTapCount.textContent = '0';
+    rrStartedAt = Date.now();
+    rrTimerBtn.classList.add('rr-timer-active');
+    rrTimerText.textContent = `Stop (${RR_TIMER_SECONDS}s)`;
+    rrTapBtn.classList.remove('hidden');
+    rrTimerInfo.textContent = 'Tap the button each time the chest rises.';
+    rrTimerInterval = setInterval(() => {
+      const left = Math.max(0, RR_TIMER_SECONDS - Math.floor((Date.now() - rrStartedAt) / 1000));
+      rrTimerText.textContent = `Stop (${left}s)`;
+      if (left <= 0) finishRRTimer();
+    }, 250);
   };
   
   // Time selection

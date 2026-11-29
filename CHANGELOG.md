@@ -20,6 +20,12 @@ Newest first. Older notes: `CHANGELOG_v11.md`, `CHANGELOG_v10.md`.
   could be earlier than the 24-hour limit allowed (e.g. "Next: 20:00" when the
   3-dose limit meant 22:47). They now all show the later of the interval and the
   24-hour dose and mg/kg limits, matching the meter.
+- **Breathing-rate timer rebuilt (tap to count).** The old timer wrote "count × 2"
+  into the RR field when it finished. If the small Count box was empty, that
+  overwrote a typed rate with 0. Stopping early also still multiplied by 2. Now a
+  large button is tapped once per breath, the rate uses the time actually elapsed,
+  and the RR field is left unchanged if nothing was counted or the timer was
+  stopped before 10 seconds.
 - **Charts only plot real readings.** A saved value of 0 (e.g. a respiratory rate
   of 0/min) is no longer drawn. A 0 entered for heart or respiratory rate is saved
   as "not recorded".
