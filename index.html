@@ -369,6 +369,9 @@
         <button id="btnExportAll" class="bg-green-600 text-white px-4 py-3 rounded-lg flex items-center justify-center gap-2 hover:bg-green-700">
           <i data-lucide="download"></i> Export All to CSV
         </button>
+        <button id="btnVitalsRefDM" class="bg-white border border-gray-400 text-gray-800 px-4 py-3 rounded-lg flex items-center justify-center gap-2">
+          📋 Vital sign ranges (ICTS 2016)
+        </button>
         <button id="btnPrintCharts" class="bg-gray-700 text-white px-4 py-3 rounded-lg flex items-center justify-center gap-2 hover:bg-gray-800">
           🖨 Print family chart (kardex)
         </button>
@@ -414,25 +417,32 @@ const COMMON_SYMPTOMS = [
   'Wheezing', 'Lethargy', 'Poor feeding', 'Irritability', 'Seizure'
 ];
 
-// Clinical reference ranges - ICTS 2016 (Irish Children's Triage System)
+// Clinical reference ranges - ICTS 2016 (Irish Children's Triage System),
+// Tables 1 and 2. v12.14: all six bands per row, and age bands as on the card:
+// "1–3 years" runs to the 4th birthday, "4–6 years" to the 7th (they previously
+// switched a year early, so e.g. a 6-year-old was judged on the >7 years row).
+// Columns: ≤-2 SD (below low) | -1 SD | Normal | +1 SD | +2 SD | >+2 SD.
+// colours: card colours per column (r red, o orange, y yellow, w white).
 const VITAL_RANGES = {
   respiratoryRate: [
-    { minAge: 0, maxAge: 3, low: 20, normal: [30, 60], high: 80 },      // 0-3 months
-    { minAge: 3, maxAge: 6, low: 20, normal: [30, 60], high: 80 },      // 4-6 months
-    { minAge: 6, maxAge: 12, low: 17, normal: [25, 45], high: 60 },     // 7-12 months
-    { minAge: 12, maxAge: 36, low: 15, normal: [20, 30], high: 40 },    // 1-3 years
-    { minAge: 36, maxAge: 72, low: 12, normal: [16, 24], high: 32 },    // 4-6 years
-    { minAge: 72, maxAge: 999, low: 10, normal: [14, 20], high: 26 }    // > 7 years
+    { minAge: 0,  maxAge: 4,   label: '0–3 months',  low: 20, m1: [21, 30], normal: [30, 60], p1: [60, 70], p2: [70, 80], colours: 'rywyyo' },
+    { minAge: 4,  maxAge: 7,   label: '4–6 months',  low: 20, m1: [20, 30], normal: [30, 60], p1: [60, 70], p2: [70, 80], colours: 'rywyyo' },
+    { minAge: 7,  maxAge: 12,  label: '7–12 months', low: 17, m1: [17, 25], normal: [25, 45], p1: [45, 55], p2: [55, 60], colours: 'rywyyo' },
+    { minAge: 12, maxAge: 48,  label: '1–3 years',   low: 15, m1: [15, 20], normal: [20, 30], p1: [30, 35], p2: [35, 40], colours: 'rywyyo' },
+    { minAge: 48, maxAge: 84,  label: '4–6 years',   low: 12, m1: [12, 16], normal: [16, 24], p1: [24, 28], p2: [28, 32], colours: 'rywyyo' },
+    { minAge: 84, maxAge: 9999, label: '≥7 years',   low: 10, m1: [10, 14], normal: [14, 20], p1: [20, 24], p2: [24, 26], colours: 'rywyyo' }
   ],
   heartRate: [
-    { minAge: 0, maxAge: 3, low: 65, normal: [90, 180], high: 230 },    // 0-3 months
-    { minAge: 3, maxAge: 6, low: 63, normal: [80, 160], high: 210 },    // 4-6 months
-    { minAge: 6, maxAge: 12, low: 60, normal: [80, 140], high: 180 },   // 7-12 months
-    { minAge: 12, maxAge: 36, low: 58, normal: [75, 130], high: 165 },  // 1-3 years
-    { minAge: 36, maxAge: 72, low: 55, normal: [70, 110], high: 140 },  // 4-6 years
-    { minAge: 72, maxAge: 999, low: 45, normal: [60, 90], high: 120 }   // > 7 years
+    { minAge: 0,  maxAge: 4,   label: '0–3 months',  low: 65, m1: [65, 90], normal: [90, 180], p1: [180, 205], p2: [205, 230], colours: 'rrwyyo' },
+    { minAge: 4,  maxAge: 7,   label: '4–6 months',  low: 63, m1: [63, 80], normal: [80, 160], p1: [160, 180], p2: [180, 210], colours: 'rrwwyo' },
+    { minAge: 7,  maxAge: 12,  label: '7–12 months', low: 60, m1: [60, 80], normal: [80, 140], p1: [140, 160], p2: [160, 180], colours: 'rrwwyo' },
+    { minAge: 12, maxAge: 48,  label: '1–3 years',   low: 58, m1: [58, 75], normal: [75, 130], p1: [130, 145], p2: [145, 165], colours: 'rowwyo' },
+    { minAge: 48, maxAge: 84,  label: '4–6 years',   low: 55, m1: [55, 70], normal: [70, 110], p1: [110, 125], p2: [125, 140], colours: 'rowwyo' },
+    { minAge: 84, maxAge: 9999, label: '≥7 years',   low: 45, m1: [45, 60], normal: [60, 90],  p1: [90, 105],  p2: [105, 120], colours: 'rowwyo' }
   ]
 };
+// Back-compat: highest value before ">+2 SD"
+Object.values(VITAL_RANGES).forEach(rows => rows.forEach(r => { r.high = r.p2[1]; }));
 
 // Paediatric weight estimates (Advanced Paediatric Life Support formulas)
 const WEIGHT_ESTIMATES = {
@@ -935,7 +945,7 @@ if (typeof lucide === 'undefined') {
 
 /* Release info: update these two lines (only) for each release.
    The header badge and date are filled in from here. */
-const APP_VERSION = '12.13';
+const APP_VERSION = '12.14';
 const APP_RELEASE_DATE = 'December 2026';
 
 const STORAGE_KEYS = {
@@ -1326,49 +1336,78 @@ function renderDoseSuggestionHTML(rec, child, buttonId) {
    Clinical Validation Functions
    =========================== */
 
+function vitalBand(type, value, ageMonths) {
+  const row = (VITAL_RANGES[type] || []).find(r => ageMonths >= r.minAge && ageMonths < r.maxAge);
+  if (!row) return null;
+  const v = parseFloat(value);
+  let col;
+  if (v < row.low) col = 0;
+  else if (v < row.normal[0]) col = 1;
+  else if (v <= row.normal[1]) col = 2;
+  else if (v <= row.p1[1]) col = 3;
+  else if (v <= row.p2[1]) col = 4;
+  else col = 5;
+  return { row, col, colour: row.colours[col] };
+}
+
+// v12.14: classify against the full ICTS 2016 row; severity follows the card's
+// colour (red/orange = critical, yellow = warning).
 function validateVitalSign(type, value, ageMonths) {
-  if (!value || !ageMonths) return { valid: true, message: '' };
-  
-  const val = parseFloat(value);
-  const ranges = VITAL_RANGES[type];
-  if (!ranges) return { valid: true, message: '' };
-  
-  const ageRange = ranges.find(r => ageMonths >= r.minAge && ageMonths < r.maxAge);
-  if (!ageRange) return { valid: true, message: '' };
-  
-  const [normalMin, normalMax] = ageRange.normal;
-  
-  if (val < ageRange.low) {
-    return {
-      valid: false,
-      severity: 'critical',
-      message: `⚠️ CRITICALLY LOW for age (normal: ${normalMin}-${normalMax})`
-    };
-  } else if (val < normalMin) {
-    return {
-      valid: true,
-      severity: 'warning',
-      message: `⚠️ Below normal range (${normalMin}-${normalMax})`
-    };
-  } else if (val > ageRange.high) {
-    return {
-      valid: false,
-      severity: 'critical',
-      message: `⚠️ CRITICALLY HIGH for age (normal: ${normalMin}-${normalMax})`
-    };
-  } else if (val > normalMax) {
-    return {
-      valid: true,
-      severity: 'warning',
-      message: `⚠️ Above normal range (${normalMin}-${normalMax})`
-    };
-  }
-  
+  if (!value || ageMonths === null || ageMonths === undefined || isNaN(ageMonths)) return { valid: true, message: '' };
+  const band = vitalBand(type, value, ageMonths);
+  if (!band) return { valid: true, message: '' };
+  const { row, col, colour } = band;
+  const n = `${row.normal[0]}–${row.normal[1]}`;
+  const ranges = [`<${row.low}`, `${row.m1[0]}–${row.m1[1]}`, n, `${row.p1[0]}–${row.p1[1]}`, `${row.p2[0]}–${row.p2[1]}`, `>${row.p2[1]}`];
+  const names = ['≤ −2 SD', '−1 SD', 'Normal', '+1 SD', '+2 SD', '> +2 SD'];
+  if (col === 2) return { valid: true, severity: 'normal', message: `✓ Normal for ${row.label} (${n})`, band: col };
+  const severity = (colour === 'r' || colour === 'o') ? 'critical' : 'warning';
+  const word = col < 2 ? 'low' : 'high';
   return {
-    valid: true,
-    severity: 'normal',
-    message: `✓ Normal range (${normalMin}-${normalMax})`
+    valid: severity !== 'critical',
+    severity,
+    band: col,
+    message: `⚠️ ${names[col]}${severity === 'critical' ? ` (${word.toUpperCase()})` : ''} for ${row.label}: ${ranges[col]}. Normal ${n} (ICTS 2016)`
   };
+}
+
+// v12.14: the ICTS 2016 card as a reference table, with the child's row highlighted
+function vitalsReferenceHTML(ageMonths) {
+  const bg = { r: '#ef4444', o: '#f59e0b', y: '#fde047', w: '#ffffff' };
+  const fg = { r: '#fff', o: '#000', y: '#000', w: '#000' };
+  const table = (type, title) => {
+    const rows = VITAL_RANGES[type].map(r => {
+      const cells = [`<${r.low}`, `${r.m1[0]}–${r.m1[1]}`, `${r.normal[0]}–${r.normal[1]}`, `${r.p1[0]}–${r.p1[1]}`, `${r.p2[0]}–${r.p2[1]}`, `>${r.p2[1]}`];
+      const mine = ageMonths !== null && ageMonths !== undefined && ageMonths >= r.minAge && ageMonths < r.maxAge;
+      return `<tr style="${mine ? 'outline:3px solid #004680;outline-offset:-2px;font-weight:700' : ''}">
+        <td class="px-1 py-1 border">${r.label}${mine ? ' ◀' : ''}</td>
+        ${cells.map((c, i) => `<td class="px-1 py-1 border text-center" style="background:${bg[r.colours[i]]};color:${fg[r.colours[i]]}">${c}</td>`).join('')}
+      </tr>`;
+    }).join('');
+    return `<div class="font-semibold mt-3 mb-1">${title}</div>
+      <div class="overflow-x-auto"><table class="w-full text-xs border-collapse">
+        <tr class="bg-gray-100"><th class="px-1 py-1 border text-left">Age</th><th class="px-1 border">≤ −2 SD</th><th class="px-1 border">−1 SD</th><th class="px-1 border">Normal</th><th class="px-1 border">+1 SD</th><th class="px-1 border">+2 SD</th><th class="px-1 border">&gt; +2 SD</th></tr>
+        ${rows}
+      </table></div>`;
+  };
+  return `
+    <div class="flex justify-between items-center mb-2">
+      <h3 class="text-xl font-semibold">Vital sign ranges (ICTS 2016)</h3>
+      <button type="button" class="vitals-ref-close text-gray-600 text-xl" aria-label="Close">✖</button>
+    </div>
+    <p class="text-xs text-gray-600">Irish Children's Triage System 2016. ${ageMonths !== null && ageMonths !== undefined ? 'This child\'s age row is outlined.' : ''}</p>
+    ${table('respiratoryRate', 'Respiratory rate (breaths/min) — Table 1')}
+    ${table('heartRate', 'Heart rate (beats/min) — Table 2')}
+    <button type="button" class="vitals-ref-close w-full mt-4 bg-gray-300 text-gray-700 px-4 py-2 rounded">Close</button>`;
+}
+
+// Shown in its own overlay so it can sit on top of the record form
+function openVitalsReference(ageMonths = null) {
+  const ov = document.createElement('div');
+  ov.style.cssText = 'position:fixed;inset:0;z-index:60;background:rgba(0,0,0,.6);display:flex;align-items:center;justify-content:center;padding:12px;';
+  ov.innerHTML = `<div class="vitals-ref-box" style="background:#fff;border-radius:8px;padding:12px;width:100%;max-width:32rem;max-height:90vh;overflow-y:auto;">${vitalsReferenceHTML(ageMonths)}</div>`;
+  ov.addEventListener('click', e => { if (e.target === ov || e.target.closest('.vitals-ref-close')) ov.remove(); });
+  document.body.appendChild(ov);
 }
 
 function validateWeight(weight, ageMonths) {
@@ -2893,6 +2932,7 @@ function openRecordModal(childId) {
         </div>
         <div class="text-xs text-blue-700 mt-2">
           <i data-lucide="info" class="w-3 h-3 inline"></i> Values will be checked against age-appropriate clinical ranges
+          <button type="button" id="btnVitalsRef" class="underline ml-1">📋 ICTS 2016 table</button>
         </div>
       </div>
       
@@ -3029,6 +3069,8 @@ function openRecordModal(childId) {
   let rrStartedAt = 0;
   let rrTaps = 0;
   
+  const vitalsRefBtn = document.getElementById('btnVitalsRef');
+  if (vitalsRefBtn) vitalsRefBtn.onclick = () => openVitalsReference(getChildAgeMonths(child));
   const rrTimerBtn = document.getElementById('btnRRTimer');
   const rrTimerText = document.getElementById('rrTimerText');
   const rrField = document.getElementById('rec_rr');
@@ -4697,8 +4739,12 @@ function planImport(shareData) {
    temperatures / heart rate / breathing rate / doses, and shows everything for
    review before anything is saved. Lines that don't name a child, or whose
    amount is unclear, are highlighted and left unticked until checked. */
-const WA_PARACETAMOL_WORDS = /\b(calpol|paracetamol|disprol|panadol|paralief|para)\b/i;
-const WA_IBUPROFEN_WORDS = /\b(nurofen|neurofen|nurafen|ibuprofen|brufen|ibuprofin)\b/i;
+// v12.14: common misspellings ("clpol", "calpal", "nuerofen")
+const WA_PARA_ALT = 'c[ae]?l+p[oa]l+|paracetamol|paracetemol|disprol|panadol|paralief|para';
+const WA_IBU_ALT = 'n[eu]{1,2}r[oa]fen|nurafen|ibuprofen|ibuprofin|brufen';
+const WA_MED_ALT = WA_PARA_ALT + '|' + WA_IBU_ALT;
+const WA_PARACETAMOL_WORDS = new RegExp('\\b(' + WA_PARA_ALT + ')\\b', 'i');
+const WA_IBUPROFEN_WORDS = new RegExp('\\b(' + WA_IBU_ALT + ')\\b', 'i');
 
 function waParseChat(text) {
   const lines = String(text || '').replace(/\r/g, '').replace(/[‎‏‪-‮]/g, '').split('\n');
@@ -4796,8 +4842,9 @@ function waEventsFromMessage(msg, aliases, context = {}) {
       } else {
         // A number just before or after the medicine name; a value in the
         // temperature range (e.g. "38.9 calpol 15") is a temperature, not an amount.
-        const before = line.match(/(\d+(?:\.\d+)?)\s*\??\s*(?:of\s+)?(?:calpol|paracetamol|disprol|panadol|nurofen|neurofen|nurafen|ibuprofen|brufen)\b/i);
-        const after = line.match(/(?:calpol|paracetamol|disprol|panadol|nurofen|neurofen|nurafen|ibuprofen|brufen)\s*(\d+(?:\.\d+)?)\b/i);
+        const before = line.match(new RegExp('(\\d+(?:\\.\\d+)?)\\s*\\??\\s*(?:of\\s+)?(?:' + WA_MED_ALT + ')\\b', 'i'));
+        const after = line.match(new RegExp('(?:' + WA_MED_ALT + ')\\s*(\\d+(?:\\.\\d+)?)(?![\\d.])', 'i')); // "Nurofen 0.5ish"
+        if (/\d\s*ish\b/i.test(line)) flags.push('approximate');
         const ok = m => m && parseFloat(m[1]) > 0 && parseFloat(m[1]) < 34;
         const near = ok(before) ? before : ok(after) ? after : null;
         if (near) { dose = parseFloat(near[1]); line = line.replace(near[0], near[0].replace(near[1], ' ')); }
@@ -4919,6 +4966,11 @@ function openWhatsAppReview(text) {
       <button class="btn-modal-close text-gray-500 hover:text-gray-700"><i data-lucide="x"></i></button>
     </div>
     <p class="text-sm text-gray-700 mb-2">Found ${events.length} entries. Ticked ones will be added. <span class="bg-amber-100 px-1">Highlighted</span> entries need checking: choose the child, fix the time, then tick. Anything already in Dosed (same value within 15 minutes) is skipped.</p>
+    <div class="flex flex-wrap gap-2 mb-2 text-xs items-center">
+      <span>Assign every row to:</span>
+      <select id="waAssignAll" class="border rounded px-1 py-0.5"><option value="">—</option>${state.children.map(c => `<option value="${escapeAttr(c.id)}">${escapeHtml(c.name)}</option>`).join('')}</select>
+      <span class="text-gray-500">(e.g. a chat about one child)</span>
+    </div>
     <div class="flex gap-2 mb-2 text-xs">
       <button type="button" id="waTickAll" class="bg-gray-200 px-2 py-1 rounded">Tick all</button>
       <button type="button" id="waTickNone" class="bg-gray-200 px-2 py-1 rounded">Untick all</button>
@@ -4930,6 +4982,21 @@ function openWhatsAppReview(text) {
     </div>`;
   openModal(html, () => {});
   document.getElementById('waTickAll').onclick = () => document.querySelectorAll('.wa-include').forEach(c => c.checked = true);
+  // Set the child on every row; rows whose only problem was the child become ticked
+  document.getElementById('waAssignAll').onchange = (e) => {
+    const id = e.target.value;
+    if (!id) return;
+    const byKey = new Map(events.map(ev => [ev.key, ev]));
+    document.querySelectorAll('.wa-row').forEach(row => {
+      row.querySelector('.wa-child').value = id;
+      const ev = byKey.get(row.dataset.key);
+      const others = ev.flags.filter(f => f !== 'which child?' && f !== 'child guessed');
+      if (!others.length) {
+        row.querySelector('.wa-include').checked = true;
+        row.classList.remove('bg-amber-50', 'border-amber-300');
+      }
+    });
+  };
   document.getElementById('waTickNone').onclick = () => document.querySelectorAll('.wa-include').forEach(c => c.checked = false);
   document.getElementById('waImportBtn').onclick = () => {
     const byKey = new Map(events.map(e => [e.key, e]));
@@ -5598,6 +5665,7 @@ document.getElementById('btnAddChild').onclick = () => openChildModal('add');
 document.getElementById('btnImportData').onclick = () => openImportDataModal();
 document.getElementById('btnClearAllData').onclick = () => clearAllData();
 document.getElementById('btnPrintCharts').onclick = () => openPrintChartModal(); // v12.13
+document.getElementById('btnVitalsRefDM').onclick = () => openVitalsReference(); // v12.14
 // v12.11: dosing mode toggle
 function renderDosingMode() {
   const hcp = isHcpMode();
