@@ -2,6 +2,18 @@
 
 Newest first. Older notes: `CHANGELOG_v11.md`, `CHANGELOG_v10.md`.
 
+## v12.14 — ICTS 2016 reference table and corrected age bands
+- **Heart and breathing rate checks use the full ICTS 2016 tables** (≤−2 SD, −1 SD,
+  normal, +1 SD, +2 SD, >+2 SD), with severity following the card's colours.
+  Messages name the band, e.g. "+1 SD for 1–3 years: 30–35. Normal 20–30".
+- **Age bands now match the card.** "1–3 years" runs to the 4th birthday and "4–6
+  years" to the 7th. Before, children moved up a row a year early, so a 6-year-old
+  with a heart rate of 104 was flagged as high (normal 70–110 on the 4–6 years row).
+- **Reference table:** "📋 ICTS 2016 table" in the record form and in Data
+  Management, colour-coded like the card, with the child's age row outlined.
+- **WhatsApp import:** recognises misspellings ("clpol", "nuerofen") and "0.5ish"
+  (flagged as approximate). New "Assign every row to …" for chats about one child.
+
 ## v12.13 — WhatsApp import, printable family chart, safer merging
 - **Import from WhatsApp.** Export a chat (⋮ → More → Export chat → Without
   media) and open the .txt from Import, or paste copied messages. Lines such as
