@@ -155,10 +155,31 @@
       max-height: 300px !important;
       height: 300px !important;
     }
+    /* v12.13: printable chart */
+    #printArea { display: none; }
+    @media print {
+      body.printing-chart > *:not(#printArea) { display: none !important; }
+      body.printing-chart { background: #fff !important; padding: 0 !important; }
+      body.printing-chart #printArea { display: block !important; }
+      @page { size: A4; margin: 10mm; }
+    }
+    #printArea { font-family: Arial, Helvetica, sans-serif; color: #000; }
+    #printArea .sheet { page-break-after: always; break-after: page; }
+    #printArea h1 { font-size: 18pt; margin: 0 0 2mm; }
+    #printArea h2 { font-size: 12pt; margin: 4mm 0 1mm; }
+    #printArea .meta { font-size: 9pt; margin-bottom: 2mm; }
+    #printArea table { width: 100%; border-collapse: collapse; font-size: 9pt; }
+    #printArea th, #printArea td { border: 1px solid #000; padding: 1.2mm 1.5mm; text-align: left; vertical-align: top; height: 6mm; }
+    #printArea th { background: #e5e7eb; }
+    #printArea .rules td, #printArea .rules th { height: auto; }
+    #printArea .sm { font-size: 8pt; color: #333; }
+    #printArea td.notes { font-size: 8pt; }
+    #printArea .foot { font-size: 8pt; margin-top: 2mm; }
   </style>
 </head>
   
 <body class="min-h-screen bg-gradient-to-br from-blue-50 to-[#E6F0F8] p-4">
+  <div id="printArea" aria-hidden="true"></div>
 
   <div class="max-w-4xl mx-auto">
     <!-- Header -->
@@ -347,6 +368,9 @@
         </button>
         <button id="btnExportAll" class="bg-green-600 text-white px-4 py-3 rounded-lg flex items-center justify-center gap-2 hover:bg-green-700">
           <i data-lucide="download"></i> Export All to CSV
+        </button>
+        <button id="btnPrintCharts" class="bg-gray-700 text-white px-4 py-3 rounded-lg flex items-center justify-center gap-2 hover:bg-gray-800">
+          🖨 Print family chart (kardex)
         </button>
       </div>
       
@@ -911,8 +935,8 @@ if (typeof lucide === 'undefined') {
 
 /* Release info: update these two lines (only) for each release.
    The header badge and date are filled in from here. */
-const APP_VERSION = '12.12';
-const APP_RELEASE_DATE = 'November 2026';
+const APP_VERSION = '12.13';
+const APP_RELEASE_DATE = 'December 2026';
 
 const STORAGE_KEYS = {
   children: 'dosed_children',
@@ -2162,6 +2186,7 @@ function renderChildren() {
           <button class="btn-export bg-blue-500 text-white px-3 py-1 rounded text-sm flex items-center gap-1" data-id="${child.id}">
             <i data-lucide="share-2" class="w-3 h-3"></i> Share
           </button>
+          <button class="btn-print-chart bg-gray-700 text-white px-3 py-1 rounded text-sm" data-id="${child.id}">🖨 Chart</button>
         </div>
       </div>
     `;
@@ -2189,6 +2214,9 @@ function attachChildrenEvents() {
   });
   document.querySelectorAll('.btn-export').forEach(b => b.onclick = e => {
     exportData(e.currentTarget.dataset.id);
+  });
+  document.querySelectorAll('.btn-print-chart').forEach(b => b.onclick = e => {
+    openPrintChartModal(e.currentTarget.dataset.id);
   });
   document.querySelectorAll('.btn-share-qr').forEach(b => b.onclick = e => {
     shareDataQR(e.currentTarget.dataset.id);
@@ -4581,10 +4609,43 @@ function normaliseName(name) {
 
 function findMatchingChild(sharedChild) {
   const sharedOrigin = originId(sharedChild);
-  return state.children.find(c => originId(c) === sharedOrigin)
-    || state.children.find(c =>
-      normaliseName(c.name) === normaliseName(sharedChild.name) &&
-      (c.birthDate || '') === (sharedChild.birthDate || ''));
+  const byOrigin = state.children.find(c => originId(c) === sharedOrigin);
+  if (byOrigin) return byOrigin;
+  const sameName = state.children.filter(c => normaliseName(c.name) === normaliseName(sharedChild.name));
+  const byNameAndDob = sameName.find(c => (c.birthDate || '') === (sharedChild.birthDate || ''));
+  if (byNameAndDob) return byNameAndDob;
+  // v12.13: imports built from notes or a WhatsApp chat carry a name only.
+  // Match by name when exactly one child here has that name.
+  if (!sharedChild.birthDate && sameName.length === 1) return sameName[0];
+  return undefined;
+}
+
+// v12.13: the same event entered twice (e.g. typed in Dosed and also imported
+// from WhatsApp a few minutes apart). Every value the incoming record has must
+// match, within 15 minutes.
+const SAME_EVENT_WINDOW_MS = 15 * 60 * 1000;
+function isSameEvent(incoming, existing) {
+  const dt = Math.abs(new Date(incoming.timestamp) - new Date(existing.timestamp));
+  if (!(dt <= SAME_EVENT_WINDOW_MS)) return false;
+  let compared = 0;
+  const num = v => parseFloat(v);
+  if (num(incoming.temperature) > 0) {
+    compared++;
+    if (!(Math.abs(num(incoming.temperature) - num(existing.temperature)) < 0.05)) return false;
+  }
+  if (incoming.medication) {
+    compared++;
+    const g1 = getGenericFor(incoming.medication, incoming) || String(incoming.medication).toLowerCase();
+    const g2 = existing.medication ? (getGenericFor(existing.medication, existing) || String(existing.medication).toLowerCase()) : null;
+    if (g1 !== g2) return false;
+    const mg1 = doseToMg(incoming.dose, incoming.unit, incoming.medication);
+    const mg2 = doseToMg(existing.dose, existing.unit, existing.medication);
+    if (mg1 && mg2 ? Math.abs(mg1 - mg2) > 0.5 : String(incoming.dose) !== String(existing.dose)) return false;
+  }
+  if (num(incoming.heartRate) > 0) { compared++; if (num(incoming.heartRate) !== num(existing.heartRate)) return false; }
+  if (num(incoming.respRate) > 0) { compared++; if (num(incoming.respRate) !== num(existing.respRate)) return false; }
+  if (num(incoming.weight) > 0) { compared++; if (num(incoming.weight) !== num(existing.weight)) return false; }
+  return compared > 0;
 }
 
 // Fallback fingerprint for records shared by older versions / created twice by hand
@@ -4609,14 +4670,15 @@ function planImport(shareData) {
   const newRecords = [];
   shareData.records.forEach(r => {
     const id = originId(r), fp = recordFingerprint(r);
-    if (recIds.has(id) || recPrints.has(fp)) return;
+    if ((id && recIds.has(id)) || recPrints.has(fp)) return; // v12.13: records without ids are compared by content
+    if (existingRecs.some(e => isSameEvent(r, e))) return; // v12.13: entered by hand already
     recIds.add(id); recPrints.add(fp); // also de-duplicates within the shared batch
     newRecords.push(r);
   });
   const newPrescriptions = [];
   shareData.prescriptions.forEach(p => {
     const id = originId(p), fp = prescriptionFingerprint(p);
-    if (prescIds.has(id) || prescPrints.has(fp)) return;
+    if ((id && prescIds.has(id)) || prescPrints.has(fp)) return;
     prescIds.add(id); prescPrints.add(fp);
     newPrescriptions.push(p);
   });
@@ -4625,6 +4687,406 @@ function planImport(shareData) {
     skippedRecords: shareData.records.length - newRecords.length,
     skippedPrescriptions: shareData.prescriptions.length - newPrescriptions.length
   };
+}
+
+/* ===========================
+   v12.13: Import from WhatsApp
+   =========================== */
+/* Many families log illness in a WhatsApp chat ("Zach 38.6 10ml calpol").
+   This reads a chat export (.txt) or pasted messages, turns each line into
+   temperatures / heart rate / breathing rate / doses, and shows everything for
+   review before anything is saved. Lines that don't name a child, or whose
+   amount is unclear, are highlighted and left unticked until checked. */
+const WA_PARACETAMOL_WORDS = /\b(calpol|paracetamol|disprol|panadol|paralief|para)\b/i;
+const WA_IBUPROFEN_WORDS = /\b(nurofen|neurofen|nurafen|ibuprofen|brufen|ibuprofin)\b/i;
+
+function waParseChat(text) {
+  const lines = String(text || '').replace(/\r/g, '').replace(/[‎‏‪-‮]/g, '').split('\n');
+  const header = /^\[?(\d{1,2})[\/.](\d{1,2})[\/.](\d{2,4}),?\s+(\d{1,2}):(\d{2})(?::\d{2})?\s*([ap]\.?\s?m\.?)?\]?\s*(?:[-–]\s*)?([^:]{1,60}?):\s?(.*)$/i;
+  const msgs = [];
+  for (const raw of lines) {
+    const line = raw.replace(/ | /g, ' ');
+    const m = line.match(header);
+    if (m) {
+      let [, d, mo, y, h, mi, ampm, sender, body] = m;
+      y = y.length === 2 ? '20' + y : y;
+      let hour = parseInt(h, 10);
+      if (ampm) { const pm = /p/i.test(ampm); if (pm && hour < 12) hour += 12; if (!pm && hour === 12) hour = 0; }
+      const t = new Date(parseInt(y, 10), parseInt(mo, 10) - 1, parseInt(d, 10), hour, parseInt(mi, 10)).getTime();
+      msgs.push({ time: t, sender: sender.trim(), text: body });
+    } else if (msgs.length && line.trim()) {
+      msgs[msgs.length - 1].text += '\n' + line;
+    }
+  }
+  return msgs;
+}
+
+function waChildAliases() {
+  const aliases = new Map();
+  const initials = new Map();
+  state.children.forEach(c => {
+    const name = normaliseName(c.name);
+    if (!name) return;
+    aliases.set(name, c);
+    const first = name.split(/\s+/)[0];
+    if (first) aliases.set(first, c);
+    const ini = first[0];
+    initials.set(ini, initials.has(ini) ? null : c); // only if unique
+  });
+  initials.forEach((c, ini) => { if (c && !aliases.has(ini)) aliases.set(ini, c); });
+  return aliases;
+}
+
+function waLatestProduct(childId, generic) {
+  const r = state.records
+    .filter(x => x.childId === childId && x.medication && getGenericFor(x.medication, x) === generic && getMedicineByName(x.medication))
+    .sort((a, b) => new Date(b.timestamp) - new Date(a.timestamp))[0];
+  if (r) return r.medication;
+  return generic === 'paracetamol' ? 'Calpol Infant (120mg/5ml)' : 'Nurofen for Children (100mg/5ml)';
+}
+
+// Turn one message into events (one per line that has something in it)
+function waEventsFromMessage(msg, aliases, context = {}) {
+  const events = [];
+  let msgChild = null;
+  msg.text.split('\n').forEach((rawLine, lineNo) => {
+    let line = rawLine.trim();
+    if (!line || /^<(media omitted|this message was (deleted|edited))>$/i.test(line) || /message was deleted|deleted this message/i.test(line)) return;
+    const flags = [];
+    // Who?
+    let child = null;
+    const words = line.toLowerCase().match(/[a-zÀ-ɏ']+/g) || [];
+    for (const w of words) { if (aliases.has(w)) { child = aliases.get(w); break; } }
+    let guessed = false;
+    if (child) msgChild = child;
+    else if (msgChild) child = msgChild;
+    else if (context.lastChild && msg.time - context.lastTime <= 4 * 3600 * 1000) { child = context.lastChild; guessed = true; }
+    // When? An explicit time in the text ("Rhys 14:45 2.5", "Calpol 22.30", "2pm calpol")
+    let time = msg.time;
+    let tm = line.match(/\b([01]?\d|2[0-3]):([0-5]\d)\b/) || line.match(/\b(1\d|2[0-3])[.\s]([0-5]\d)\b(?!\s*(ml|mg|kg|°))/i);
+    let ap = !tm && line.match(/\b(1[0-2]|[1-9])\s*(am|pm)\b/i);
+    if (tm || ap) {
+      const d = new Date(msg.time);
+      let hh = tm ? parseInt(tm[1], 10) : parseInt(ap[1], 10) % 12 + (/pm/i.test(ap[2]) ? 12 : 0);
+      const mm = tm ? parseInt(tm[2], 10) : 0;
+      d.setHours(hh, mm, 0, 0);
+      if (d.getTime() > msg.time + 5 * 60000) d.setDate(d.getDate() - 1); // earlier today, or last night
+      time = d.getTime();
+      line = line.replace(tm ? tm[0] : ap[0], ' ');
+    }
+    const ev = { time, child, sender: msg.sender, original: rawLine.trim(), flags };
+    // Heart / breathing rate
+    const hr = line.match(/\b(?:hr|he|heart\s*rate|pulse)\s*:?\s*(\d{2,3})\b/i);
+    if (hr) { ev.heartRate = hr[1]; line = line.replace(hr[0], ' '); }
+    const rr = line.match(/\b(?:rr|resp(?:iratory)?(?:\s*rate)?)\s*:?\s*(\d{1,3})\b/i);
+    if (rr) { ev.respRate = rr[1]; line = line.replace(rr[0], ' '); }
+    // Weight
+    const kg = line.match(/(\d+(?:\.\d+)?)\s*kg\b/i);
+    if (kg) { ev.weight = kg[1]; line = line.replace(kg[0], ' '); }
+    // Medicine
+    let generic = WA_PARACETAMOL_WORDS.test(line) ? 'paracetamol' : WA_IBUPROFEN_WORDS.test(line) ? 'ibuprofen' : null;
+    const withUnit = line.match(/(\d+(?:\.\d+)?)\s*(mls?|mg|g)\b/i);
+    if (generic) {
+      let dose = null, unit = 'ml';
+      if (withUnit) {
+        dose = parseFloat(withUnit[1]); unit = withUnit[2].toLowerCase();
+        if (unit === 'g') { dose = dose * 1000; unit = 'mg'; }
+        if (unit.startsWith('ml')) unit = 'ml';
+        line = line.replace(withUnit[0], ' ');
+      } else {
+        // A number just before or after the medicine name; a value in the
+        // temperature range (e.g. "38.9 calpol 15") is a temperature, not an amount.
+        const before = line.match(/(\d+(?:\.\d+)?)\s*\??\s*(?:of\s+)?(?:calpol|paracetamol|disprol|panadol|nurofen|neurofen|nurafen|ibuprofen|brufen)\b/i);
+        const after = line.match(/(?:calpol|paracetamol|disprol|panadol|nurofen|neurofen|nurafen|ibuprofen|brufen)\s*(\d+(?:\.\d+)?)\b/i);
+        const ok = m => m && parseFloat(m[1]) > 0 && parseFloat(m[1]) < 34;
+        const near = ok(before) ? before : ok(after) ? after : null;
+        if (near) { dose = parseFloat(near[1]); line = line.replace(near[0], near[0].replace(near[1], ' ')); }
+      }
+      if (dose === null || !(dose > 0)) flags.push('amount not given');
+      else if (unit === 'ml' && dose > 30) flags.push('check amount');
+      ev.generic = generic;
+      ev.dose = dose;
+      ev.unit = unit;
+    } else if (withUnit && /^(mls?)$/i.test(withUnit[2])) {
+      flags.push('which medicine?');
+      ev.dose = parseFloat(withUnit[1]); ev.unit = 'ml';
+      line = line.replace(withUnit[0], ' ');
+    }
+    // Temperature: 34.5–42.5, not an amount
+    const temp = line.match(/\b(3[4-9]|4[0-2])(?:\.(\d))?\b(?!\s*(ml|mg|kg))/i);
+    if (temp) {
+      ev.temperature = temp[2] !== undefined ? `${temp[1]}.${temp[2]}` : `${temp[1]}`;
+      const after = line.slice(line.indexOf(temp[0]) + temp[0].length);
+      if (/^\.[a-z]/i.test(after)) flags.push('temperature unclear');
+    }
+    if (/\?|probably|not sure|spat|another|half|top.?up/i.test(rawLine)) flags.push('check');
+    const hasData = ev.temperature || ev.heartRate || ev.respRate || ev.weight || ev.generic || ev.dose;
+    if (!hasData) {
+      if (child && !guessed) { context.lastChild = child; context.lastTime = msg.time; } // e.g. "How is Zach?"
+      return;
+    }
+    if (!ev.child) flags.push('which child?');
+    else if (guessed) { flags.push('child guessed'); context.lastTime = msg.time; }
+    else { context.lastChild = ev.child; context.lastTime = msg.time; }
+    // Merge with the previous line of the same message when it's the same
+    // child and time and the values don't overlap (e.g. "T 39 / Rr20 / Hr 90")
+    const prev = events[events.length - 1];
+    const fields = ['temperature', 'heartRate', 'respRate', 'weight', 'generic', 'dose'];
+    if (prev && prev.child === ev.child && prev.time === ev.time && !fields.some(f => prev[f] != null && ev[f] != null)) {
+      fields.concat(['unit']).forEach(f => { if (ev[f] != null) prev[f] = ev[f]; });
+      prev.original += ' / ' + ev.original;
+      ev.flags.forEach(f => { if (!prev.flags.includes(f)) prev.flags.push(f); });
+      return;
+    }
+    context.seq = (context.seq || 0) + 1;
+    ev.key = `wa-${context.seq}`; // unique: several messages can share the same minute
+    events.push(ev);
+  });
+  return events;
+}
+
+function waParseEvents(text) {
+  const aliases = waChildAliases();
+  const msgs = waParseChat(text);
+  if (!msgs.length) {
+    // Pasted text without WhatsApp headers: treat each line as "now"
+    return { events: waEventsFromMessage({ time: Date.now(), sender: '', text: String(text || '') }, aliases), messages: 0 };
+  }
+  const context = {};
+  return { events: msgs.flatMap(m => waEventsFromMessage(m, aliases, context)), messages: msgs.length };
+}
+
+function looksLikeWhatsAppExport(text) {
+  return /^\[?\d{1,2}[\/.]\d{1,2}[\/.]\d{2,4},?\s+\d{1,2}:\d{2}/m.test(String(text || ''));
+}
+
+function waEventSummary(ev) {
+  const parts = [];
+  if (ev.temperature) parts.push(`🌡️ ${ev.temperature}°C`);
+  if (ev.heartRate) parts.push(`❤️ ${ev.heartRate}`);
+  if (ev.respRate) parts.push(`🫁 ${ev.respRate}/min`);
+  if (ev.weight) parts.push(`⚖️ ${ev.weight} kg`);
+  if (ev.generic || ev.dose) {
+    const name = ev.generic ? (ev.generic === 'paracetamol' ? 'Paracetamol' : 'Ibuprofen') : 'Medicine?';
+    parts.push(`💊 ${name} ${ev.dose ? ev.dose + ' ' + ev.unit : '(amount?)'}`);
+  }
+  return parts.join(' · ');
+}
+
+function toLocalInput(ms) {
+  const d = new Date(ms);
+  const p = n => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}T${p(d.getHours())}:${p(d.getMinutes())}`;
+}
+
+function openWhatsAppReview(text) {
+  const { events } = waParseEvents(text);
+  if (!events.length) {
+    alert('No temperatures, heart/breathing rates or doses were found in that text.\n\nLines need a number such as "Zach 38.6 10ml calpol".');
+    return;
+  }
+  events.sort((a, b) => a.time - b.time);
+  const since = Date.now() - 7 * 24 * 3600 * 1000;
+  const childOptions = (sel) => `<option value="">Which child?</option>` + state.children.map(c =>
+    `<option value="${escapeAttr(c.id)}" ${sel && sel.id === c.id ? 'selected' : ''}>${escapeHtml(c.name)}</option>`).join('');
+  const rows = events.map(ev => {
+    const unsure = ev.flags.length > 0;
+    const tick = !unsure && ev.time >= since;
+    return `
+      <div class="wa-row border rounded p-2 ${unsure ? 'bg-amber-50 border-amber-300' : 'bg-white'}" data-key="${escapeAttr(ev.key)}">
+        <div class="flex items-start gap-2">
+          <input type="checkbox" class="wa-include mt-1 w-5 h-5" ${tick ? 'checked' : ''} aria-label="Include">
+          <div class="flex-1 min-w-0">
+            <div class="flex flex-wrap gap-2 items-center">
+              <input type="datetime-local" class="wa-time border rounded px-1 py-0.5 text-xs" value="${toLocalInput(ev.time)}">
+              <select class="wa-child border rounded px-1 py-0.5 text-xs">${childOptions(ev.child)}</select>
+            </div>
+            <div class="text-sm font-semibold mt-1">${escapeHtml(waEventSummary(ev))}</div>
+            <div class="flex flex-wrap gap-2 items-center mt-1 text-xs">
+              ${ev.temperature ? `<label>Temp <input type="number" step="0.1" class="wa-temp border rounded px-1 w-16" value="${escapeAttr(String(ev.temperature))}"> °C</label>` : ''}
+              ${(ev.generic || ev.dose) ? `<label>Amount <input type="number" step="0.05" class="wa-dose border rounded px-1 w-16" value="${ev.dose ? escapeAttr(String(ev.dose)) : ''}"> ${escapeHtml(ev.unit || 'ml')}</label>
+                ${ev.generic ? '' : `<select class="wa-generic border rounded px-1"><option value="">Medicine?</option><option value="paracetamol">Paracetamol</option><option value="ibuprofen">Ibuprofen</option></select>`}` : ''}
+            </div>
+            <div class="text-xs text-gray-600 truncate">“${escapeHtml(ev.original)}”${ev.sender ? ` · ${escapeHtml(ev.sender)}` : ''}</div>
+            ${unsure ? `<div class="text-xs text-amber-800 font-semibold">⚠️ ${escapeHtml(ev.flags.join(', '))}</div>` : ''}
+          </div>
+        </div>
+      </div>`;
+  }).join('');
+  const html = `
+    <div class="flex justify-between items-center mb-3">
+      <h3 class="text-xl font-semibold">Check before importing</h3>
+      <button class="btn-modal-close text-gray-500 hover:text-gray-700"><i data-lucide="x"></i></button>
+    </div>
+    <p class="text-sm text-gray-700 mb-2">Found ${events.length} entries. Ticked ones will be added. <span class="bg-amber-100 px-1">Highlighted</span> entries need checking: choose the child, fix the time, then tick. Anything already in Dosed (same value within 15 minutes) is skipped.</p>
+    <div class="flex gap-2 mb-2 text-xs">
+      <button type="button" id="waTickAll" class="bg-gray-200 px-2 py-1 rounded">Tick all</button>
+      <button type="button" id="waTickNone" class="bg-gray-200 px-2 py-1 rounded">Untick all</button>
+    </div>
+    <div class="space-y-2 max-h-[55vh] overflow-y-auto">${rows}</div>
+    <div class="flex gap-2 mt-3">
+      <button id="waImportBtn" class="flex-1 bg-green-600 text-white px-4 py-2 rounded">Import ticked</button>
+      <button class="btn-modal-close flex-1 bg-gray-300 text-gray-700 px-4 py-2 rounded">Cancel</button>
+    </div>`;
+  openModal(html, () => {});
+  document.getElementById('waTickAll').onclick = () => document.querySelectorAll('.wa-include').forEach(c => c.checked = true);
+  document.getElementById('waTickNone').onclick = () => document.querySelectorAll('.wa-include').forEach(c => c.checked = false);
+  document.getElementById('waImportBtn').onclick = () => {
+    const byKey = new Map(events.map(e => [e.key, e]));
+    const perChild = new Map();
+    let missingChild = 0, missingAmount = 0;
+    document.querySelectorAll('.wa-row').forEach(row => {
+      if (!row.querySelector('.wa-include').checked) return;
+      const ev = byKey.get(row.dataset.key);
+      const childId = row.querySelector('.wa-child').value;
+      if (!childId) { missingChild++; return; }
+      const t = new Date(row.querySelector('.wa-time').value).getTime() || ev.time;
+      const child = state.children.find(c => c.id === childId);
+      const rec = { id: uid(), childId, timestamp: new Date(t).toISOString(), notes: `WhatsApp${ev.sender ? ' (' + ev.sender + ')' : ''}: ${ev.original}` };
+      // values corrected in the review screen
+      const tIn = row.querySelector('.wa-temp'); if (tIn) ev.temperature = tIn.value;
+      const dIn = row.querySelector('.wa-dose'); if (dIn) ev.dose = parseFloat(dIn.value) || null;
+      const gIn = row.querySelector('.wa-generic'); if (gIn && gIn.value) ev.generic = gIn.value;
+      if (parseFloat(ev.temperature) > 30) rec.temperature = String(ev.temperature);
+      if (ev.heartRate) rec.heartRate = ev.heartRate;
+      if (ev.respRate) rec.respRate = ev.respRate;
+      if (ev.weight) rec.weight = ev.weight;
+      if (ev.generic || ev.dose) {
+        if (!ev.generic || !ev.dose) { missingAmount++; }
+        else if (ev.unit === 'mg') {
+          rec.medication = ev.generic === 'paracetamol' ? 'Paracetamol (tablets)' : 'Ibuprofen (tablets)';
+          rec.medicationGeneric = ev.generic; rec.dose = String(ev.dose); rec.unit = 'mg';
+        } else {
+          rec.medication = waLatestProduct(childId, ev.generic);
+          rec.medicationGeneric = ev.generic; rec.dose = String(ev.dose); rec.unit = 'ml';
+        }
+      }
+      if (!rec.temperature && !rec.heartRate && !rec.respRate && !rec.weight && !rec.medication) return;
+      if (!perChild.has(childId)) perChild.set(childId, { child, records: [] });
+      perChild.get(childId).records.push(rec);
+    });
+    if (missingChild || missingAmount) {
+      if (!confirm(`${missingChild ? `${missingChild} ticked entr${missingChild === 1 ? 'y has' : 'ies have'} no child chosen. ` : ''}${missingAmount ? `${missingAmount} dose${missingAmount === 1 ? ' has' : 's have'} no medicine or amount and will be skipped. ` : ''}\n\nContinue with the rest?`)) return;
+    }
+    let added = 0, skipped = 0;
+    perChild.forEach(pkg => {
+      const plan = planImport({ child: pkg.child, records: pkg.records, prescriptions: [] });
+      applyImportPlan({ child: pkg.child, records: pkg.records, prescriptions: [] }, plan, pkg.child.name);
+      added += plan.newRecords.length; skipped += plan.skippedRecords;
+    });
+    persistAndRender();
+    closeModal();
+    alert(`✓ Added ${added} entr${added === 1 ? 'y' : 'ies'}${skipped ? `; ${skipped} already in Dosed were skipped` : ''}.`);
+  };
+  if (typeof lucide !== 'undefined') lucide.createIcons();
+}
+
+function openPasteMessagesModal() {
+  const html = `
+    <div class="flex justify-between items-center mb-3">
+      <h3 class="text-xl font-semibold">Paste WhatsApp messages</h3>
+      <button class="btn-modal-close text-gray-500 hover:text-gray-700"><i data-lucide="x"></i></button>
+    </div>
+    <p class="text-sm text-gray-700 mb-2">In WhatsApp, long-press a message, tap others to select them, then ⋮ → Copy. Paste here. Each line like “Zach 38.6 10ml calpol” or “R 37.5” becomes an entry for you to check.</p>
+    <textarea id="waPasteText" rows="10" class="w-full border rounded p-2 text-sm" placeholder="[30/11/2026, 16:58] Aimee: Zach 38.6 10ml calpol"></textarea>
+    <div class="flex gap-2 mt-3">
+      <button id="waPasteGo" class="flex-1 bg-green-600 text-white px-4 py-2 rounded">Read messages</button>
+      <button class="btn-modal-close flex-1 bg-gray-300 text-gray-700 px-4 py-2 rounded">Cancel</button>
+    </div>`;
+  openModal(html, () => {});
+  document.getElementById('waPasteGo').onclick = () => {
+    const text = document.getElementById('waPasteText').value;
+    if (!text.trim()) return;
+    openWhatsAppReview(text);
+  };
+  if (typeof lucide !== 'undefined') lucide.createIcons();
+}
+
+/* ===========================
+   v12.13: Printable chart (kardex-style)
+   =========================== */
+/* One A4 page per child: dosing rules at the top, then a medicine log and an
+   observations log, pre-filled with the last 48 hours and with blank rows to
+   fill in by hand. Everyone writes on the same sheet. */
+function openPrintChartModal(preselectId) {
+  const recentIll = c => state.records.some(r => r.childId === c.id && Date.now() - new Date(r.timestamp) < 48 * 3600 * 1000);
+  const html = `
+    <div class="flex justify-between items-center mb-3">
+      <h3 class="text-xl font-semibold">Print chart</h3>
+      <button class="btn-modal-close text-gray-500 hover:text-gray-700"><i data-lucide="x"></i></button>
+    </div>
+    <p class="text-sm text-gray-700 mb-2">One page per person, with the last 48 hours filled in and blank rows to write on. Print it or save as PDF, then keep it where everyone can see it.</p>
+    <div class="space-y-1 mb-3">
+      ${state.children.map(c => `
+        <label class="flex items-center gap-2"><input type="checkbox" class="print-child w-5 h-5" value="${escapeAttr(c.id)}"
+          ${(preselectId ? c.id === preselectId : recentIll(c)) ? 'checked' : ''}> ${escapeHtml(c.name)}</label>`).join('')}
+    </div>
+    <div class="flex gap-2">
+      <button id="btnDoPrint" class="flex-1 bg-[#004680] text-white px-4 py-2 rounded">🖨 Print / Save PDF</button>
+      <button class="btn-modal-close flex-1 bg-gray-300 text-gray-700 px-4 py-2 rounded">Cancel</button>
+    </div>`;
+  openModal(html, () => {});
+  document.getElementById('btnDoPrint').onclick = () => {
+    const ids = [...document.querySelectorAll('.print-child:checked')].map(i => i.value);
+    if (!ids.length) return;
+    closeModal();
+    printCharts(ids);
+  };
+  if (typeof lucide !== 'undefined') lucide.createIcons();
+}
+
+function chartRulesHTML(child) {
+  const rows = [];
+  ['paracetamol', 'ibuprofen'].forEach(g => {
+    const product = waLatestProduct(child.id, g);
+    const rec = getRecommendedDose(product, child);
+    const lim = getIngredientLimitsForChild(g, child.weight);
+    const base = INGREDIENT_LIMITS[g];
+    rows.push(`<tr>
+      <td><b>${g === 'paracetamol' ? 'Paracetamol' : 'Ibuprofen'}</b><br><span class="sm">${escapeHtml(product)}</span></td>
+      <td>${rec && rec.status === 'ok' ? `${rec.dose} ${rec.unit}${rec.mg ? ` (${rec.mg} mg)` : ''}<br><span class="sm">${escapeHtml(rec.frequency || '')}</span>` : `<span class="sm">${escapeHtml(rec ? (rec.message || '') : '')}</span>`}</td>
+      <td>${base.minInterval} h</td>
+      <td>${lim ? lim.maxDailyDoses : base.maxDailyDoses} doses${lim ? `<br>${Math.round(lim.maxDailyMg)} mg` : ''}</td>
+    </tr>`);
+  });
+  return `<table class="rules"><tr><th>Medicine</th><th>Dose (${isHcpMode() ? 'BNFC' : 'pack'})</th><th>Min gap</th><th>Max in 24 h</th></tr>${rows.join('')}</table>`;
+}
+
+function printCharts(childIds) {
+  const area = document.getElementById('printArea');
+  const since = Date.now() - 48 * 3600 * 1000;
+  const fmtD = ms => new Date(ms).toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short' });
+  const fmtT = ms => new Date(ms).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });
+  const pad = (rows, n, cols) => rows.concat(Array.from({ length: Math.max(0, n - rows.length) }, () => `<tr>${'<td>&nbsp;</td>'.repeat(cols)}</tr>`));
+  area.innerHTML = childIds.map(id => {
+    const child = state.children.find(c => c.id === id);
+    if (!child) return '';
+    const recs = state.records.filter(r => r.childId === id && new Date(r.timestamp).getTime() >= since)
+      .sort((a, b) => new Date(a.timestamp) - new Date(b.timestamp));
+    const meds = recs.filter(r => r.medication).map(r => {
+      const t = new Date(r.timestamp).getTime();
+      const mg = doseToMg(r.dose, r.unit, r.medication);
+      return `<tr><td>${fmtD(t)}</td><td>${fmtT(t)}</td><td>${escapeHtml(r.medication)}</td><td>${escapeHtml(String(r.dose || ''))} ${escapeHtml(r.unit || '')}</td><td>${mg ? Math.round(mg) : ''}</td><td></td><td></td></tr>`;
+    });
+    const obs = recs.filter(r => parseFloat(r.temperature) > 0 || parseFloat(r.heartRate) > 0 || parseFloat(r.respRate) > 0).map(r => {
+      const t = new Date(r.timestamp).getTime();
+      return `<tr><td>${fmtD(t)}</td><td>${fmtT(t)}</td><td>${escapeHtml(String(r.temperature || ''))}</td><td>${escapeHtml(String(r.heartRate || ''))}</td><td>${escapeHtml(String(r.respRate || ''))}</td><td class="notes">${escapeHtml(String(r.notes || '').replace(/^WhatsApp[^:]*:\s*/, '').slice(0, 40))}</td><td></td></tr>`;
+    });
+    return `<section class="sheet">
+      <h1>${escapeHtml(child.name)} — illness chart</h1>
+      <div class="meta">Age: ${escapeHtml(formatAge(child))} · Weight: ${child.weight ? escapeHtml(String(child.weight)) + ' kg' : '—'}${(child.allergies || []).length ? ` · <b>Allergies: ${escapeHtml(child.allergies.join(', '))}</b>` : ''} · Printed ${fmtD(Date.now())} ${fmtT(Date.now())}${isHcpMode() ? ' · Healthcare provider mode (BNFC)' : ''}</div>
+      ${chartRulesHTML(child)}
+      <h2>Medicines given</h2>
+      <table><tr><th>Date</th><th>Time</th><th>Medicine</th><th>Amount</th><th>mg</th><th>Given by</th><th>Next allowed</th></tr>${pad(meds, 14, 7).join('')}</table>
+      <h2>Observations</h2>
+      <table><tr><th>Date</th><th>Time</th><th>Temp °C</th><th>Heart rate</th><th>Breaths/min</th><th>Notes</th><th>By</th></tr>${pad(obs, 14, 7).join('')}</table>
+      <p class="foot">Check every new dose against the 24-hour maximum. If worried: GP, out-of-hours service, or 112 / 999. Pack doses are a guide; follow advice from your doctor or pharmacist.</p>
+    </section>`;
+  }).join('');
+  document.body.classList.add('printing-chart');
+  const done = () => { document.body.classList.remove('printing-chart'); window.removeEventListener('afterprint', done); };
+  window.addEventListener('afterprint', done);
+  setTimeout(() => { window.print(); setTimeout(done, 1000); }, 100);
 }
 
 /* v12.12: Getting shared data in.
@@ -4689,6 +5151,7 @@ async function importDosedFile(file) {
   try { obj = JSON.parse(text); } catch (e) {}
   if (obj && obj.app === 'Dosed' && Array.isArray(obj.children)) return restoreFromFile(file);
   if (obj && obj.child && typeof obj.child === 'object') return importSharePayload(obj);
+  if (looksLikeWhatsAppExport(text)) return openWhatsAppReview(text); // v12.13
   const token = findImportTokenInText(text);
   if (token) return importFromToken(token);
   alert('❌ That file is not a Dosed file. Choose a Dosed backup, a shared child file (.json) or a QR picture.');
@@ -5048,7 +5511,7 @@ function openImportDataModal() {
         <h4 class="font-semibold pt-2">Received on WhatsApp?</h4>
         <p class="text-xs text-gray-600">Save the QR picture or the .json file to your phone first (in WhatsApp: open it → ⋮ → Save / Download). On Android you can also tap Share → Dosed.</p>
         <button id="btnImportFile" class="w-full bg-green-600 text-white px-4 py-2 rounded flex items-center justify-center gap-2 hover:bg-green-700">
-          <i data-lucide="upload"></i> Open a QR picture or Dosed file
+          <i data-lucide="upload"></i> Open a QR picture, Dosed file or WhatsApp export
         </button>
         <input id="importFileInput" type="file" class="hidden">
         
@@ -5061,7 +5524,13 @@ function openImportDataModal() {
           </div>
         </div>
         
-        <h4 class="font-semibold">Paste a share link</h4>
+        <h4 class="font-semibold pt-2">From a WhatsApp chat (readings and doses)</h4>
+        <p class="text-xs text-gray-600">In the chat: ⋮ → More → Export chat → Without media, save the .txt, then choose it with the button above. Or copy some messages and paste them:</p>
+        <button id="btnPasteWhatsApp" class="w-full bg-white border border-green-700 text-green-800 px-4 py-2 rounded flex items-center justify-center gap-2">
+          💬 Paste WhatsApp messages
+        </button>
+        
+        <h4 class="font-semibold pt-2">Paste a share link</h4>
         <input id="importLink" type="text" placeholder="Paste share link here..." class="w-full border rounded px-3 py-2">
         <button id="btnImportFromLink" class="w-full bg-blue-600 text-white px-4 py-2 rounded flex items-center justify-center gap-2 hover:bg-blue-700">
           <i data-lucide="upload"></i> Import from Link
@@ -5082,6 +5551,7 @@ function openImportDataModal() {
     scanQrWithCamera();
   };
   document.getElementById('btnImportFile').onclick = () => document.getElementById('importFileInput').click();
+  document.getElementById('btnPasteWhatsApp').onclick = () => { closeModal(); openPasteMessagesModal(); };
   document.getElementById('importFileInput').onchange = async (e) => {
     const file = e.target.files && e.target.files[0];
     e.target.value = '';
@@ -5127,6 +5597,7 @@ function openImportDataModal() {
 document.getElementById('btnAddChild').onclick = () => openChildModal('add');
 document.getElementById('btnImportData').onclick = () => openImportDataModal();
 document.getElementById('btnClearAllData').onclick = () => clearAllData();
+document.getElementById('btnPrintCharts').onclick = () => openPrintChartModal(); // v12.13
 // v12.11: dosing mode toggle
 function renderDosingMode() {
   const hcp = isHcpMode();

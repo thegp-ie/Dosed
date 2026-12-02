@@ -2,6 +2,27 @@
 
 Newest first. Older notes: `CHANGELOG_v11.md`, `CHANGELOG_v10.md`.
 
+## v12.13 — WhatsApp import, printable family chart, safer merging
+- **Import from WhatsApp.** Export a chat (⋮ → More → Export chat → Without
+  media) and open the .txt from Import, or paste copied messages. Lines such as
+  "Zach 38.6 10ml calpol", "R 37.5", "Hr90 / Rr 16", "Calpol 22.30", "2pm calpol
+  2.5" or "Mark paracetamol 1.5g" become temperatures, heart/breathing rates,
+  weights and doses.
+  - Children are recognised by name or initial. A line with no name gets the child
+    mentioned in the previous few hours, marked "child guessed".
+  - A time written in the message overrides when it was sent.
+  - Everything is shown for review before saving: unclear lines are highlighted and
+    unticked. The child, time, temperature and amount can be corrected.
+  - Lines from the same message are kept together as one record.
+- **Printable chart (kardex-style).** "🖨 Chart" on each child, or "Print family
+  chart" in Data Management: one A4 page per person with the dosing rules, a
+  medicine log and an observations log, pre-filled with the last 48 hours plus
+  blank rows (including "Given by").
+- **Import matching.** A child is matched by name when the incoming data has no date
+  of birth and only one child has that name. A record already entered by hand (same
+  value within 15 minutes) is not added again. Records without ids are compared by
+  content.
+
 ## v12.12 — Sharing that actually imports; Calpol Infant for over-6s
 - **Why sharing on WhatsApp didn't import:**
   - A QR picture sent on WhatsApp couldn't be scanned by the phone it arrived on,

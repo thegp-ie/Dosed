@@ -3,6 +3,12 @@
 Possible future improvements. Nothing here is scheduled until it's picked up.
 
 ## Ideas
+- **Google Drive family sync.** One shared file in a Drive folder both caregivers
+  can open; each phone merges new records on open and every few minutes. Needs a
+  Google Cloud OAuth client ID for thegp-ie.github.io.
+- **Family overview**: every child on one screen with last temperature and the next
+  safe time for each medicine.
+- **"Given by"** on each dose, and a **"partly taken"** option for spat-out doses.
 - **Optional Fahrenheit display.** Show temperatures in °F as a setting, while
   keeping Celsius as the default and the stored unit.
 - **Recognise a bottle from its label** (no barcode needed): read the product name
