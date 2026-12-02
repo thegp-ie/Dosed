@@ -2,6 +2,23 @@
 
 Newest first. Older notes: `CHANGELOG_v11.md`, `CHANGELOG_v10.md`.
 
+## v12.15 — Family sync with a passcode (encrypted)
+- **One live record across caregivers' phones.** Data Management → 👨‍👩‍👧 Family
+  sync → Start family sync creates a passcode (XXXX-XXXX-XXXX-XXXX). The other phone
+  joins with it, or with a WhatsApp join link.
+- **Encrypted on the phone.** Each child, record and prescription is encrypted with
+  AES-GCM using a key derived from the passcode (PBKDF2, 310,000 rounds). The sync
+  server (a small Cloudflare Worker in `sync-worker/`) only sees a room id and
+  ciphertext.
+- **When it syncs:** on opening, every 30 seconds while open, shortly after every
+  change, and when back online. New items, edits and deletions sync. If both phones
+  edit the same item, the later edit wins.
+- **Joining merges:** the joining phone's children are matched by name and its
+  records are added unless already there (same value within 15 minutes). A copy of
+  that phone's data is kept first.
+- Sync status is shown under the header; tap it to sync now.
+- Records without ids (very old data) are given one.
+
 ## v12.14 — ICTS 2016 reference table and corrected age bands
 - **Heart and breathing rate checks use the full ICTS 2016 tables** (≤−2 SD, −1 SD,
   normal, +1 SD, +2 SD, >+2 SD), with severity following the card's colours.

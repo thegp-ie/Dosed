@@ -1,0 +1,9 @@
+# Optional: for deploying with the Wrangler CLI instead of the dashboard.
+name = "dosed-sync"
+main = "worker.js"
+compatibility_date = "2025-01-01"
+
+[[d1_databases]]
+binding = "DB"
+database_name = "dosed-sync"
+database_id = "REPLACE_WITH_YOUR_D1_DATABASE_ID"

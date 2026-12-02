@@ -204,6 +204,9 @@
       </div>
     </div>
 
+    <!-- Family sync status (v12.15) -->
+    <div id="syncChip" class="hidden mb-3 text-xs text-green-900 bg-green-50 border border-green-200 rounded px-3 py-1 cursor-pointer" onclick="syncNow({quiet:false})"></div>
+
     <!-- Healthcare provider mode banner (v12.11) -->
     <div id="hcpModeBanner" class="hidden mb-4 bg-purple-50 border border-[#7B68A6] rounded-lg p-3 text-sm text-purple-900">
       ⚕️ <strong>Healthcare provider mode:</strong> BNFC doses and limits. Not medical advice or a prescription. Turn off in Data Management.
@@ -330,6 +333,23 @@
     <div class="bg-white rounded-lg shadow-lg p-6 mb-6">
       <div class="flex justify-between items-center mb-4">
         <h2 class="text-xl font-bold text-gray-800">Data Management</h2>
+      </div>
+      
+      <div class="mb-4 p-3 rounded-lg bg-green-50 border border-green-300">
+        <div class="flex items-center justify-between flex-wrap gap-2 mb-2">
+          <div class="font-semibold text-gray-800">👨‍👩‍👧 Family sync</div>
+          <div id="syncStatus" class="text-xs text-gray-700"></div>
+        </div>
+        <p class="text-xs text-gray-600 mb-2">Share one live record between caregivers' phones. Encrypted on the phone with a family passcode.</p>
+        <div id="syncOff" class="grid grid-cols-1 md:grid-cols-2 gap-2">
+          <button id="btnSyncNew" class="bg-green-700 text-white px-4 py-2 rounded-lg">Start family sync</button>
+          <button id="btnSyncJoin" class="bg-white border border-green-700 text-green-800 px-4 py-2 rounded-lg">Join with a passcode</button>
+        </div>
+        <div id="syncOn" class="hidden grid grid-cols-1 md:grid-cols-3 gap-2">
+          <button id="btnSyncNow" class="bg-green-700 text-white px-4 py-2 rounded-lg">Sync now</button>
+          <button id="btnSyncShare" class="bg-white border border-green-700 text-green-800 px-4 py-2 rounded-lg">Share passcode</button>
+          <button id="btnSyncOff" class="bg-white border border-gray-400 text-gray-700 px-4 py-2 rounded-lg">Turn off on this phone</button>
+        </div>
       </div>
       
       <div class="mb-4 p-3 rounded-lg bg-purple-50 border border-purple-200">
@@ -945,7 +965,7 @@ if (typeof lucide === 'undefined') {
 
 /* Release info: update these two lines (only) for each release.
    The header badge and date are filled in from here. */
-const APP_VERSION = '12.14';
+const APP_VERSION = '12.15';
 const APP_RELEASE_DATE = 'December 2026';
 
 const STORAGE_KEYS = {
@@ -966,9 +986,19 @@ function saveData({ children, records, prescriptions }) {
   localStorage.setItem(STORAGE_KEYS.records, JSON.stringify(records));
   localStorage.setItem(STORAGE_KEYS.prescriptions, JSON.stringify(prescriptions));
   localStorage.setItem('dosed_last_change', String(Date.now())); // v12.8: for backup reminders
+  if (typeof scheduleSync === 'function') { try { scheduleSync(); } catch (e) {} } // v12.15: family sync
 }
 
 let state = loadData();
+
+// v12.15: every item needs an id for family sync (very old data may lack one)
+(function ensureIds() {
+  let changed = false;
+  ['children', 'records', 'prescriptions'].forEach(k => state[k].forEach(o => {
+    if (o && !o.id) { o.id = Date.now().toString(36) + Math.random().toString(36).slice(2, 8); changed = true; }
+  }));
+  if (changed) { try { localStorage.setItem(STORAGE_KEYS.children, JSON.stringify(state.children)); localStorage.setItem(STORAGE_KEYS.records, JSON.stringify(state.records)); localStorage.setItem(STORAGE_KEYS.prescriptions, JSON.stringify(state.prescriptions)); } catch (e) {} }
+})();
 
 // v12.9: UK/Irish spelling for symptoms saved by earlier versions
 (function migrateSymptomSpelling() {
@@ -4732,6 +4762,381 @@ function planImport(shareData) {
 }
 
 /* ===========================
+   v12.15: Family sync (encrypted, passcode)
+   =========================== */
+/* Both caregivers' phones share one record. Every child, record and
+   prescription is encrypted ON THE PHONE (AES-GCM) with a key derived from the
+   family passcode, and stored on a small sync server (Cloudflare Worker). The
+   server only sees a room id (a hash of the passcode) and ciphertext.
+   Each phone pulls changes since its last sync, then pushes its own changes
+   (including deletions), comparing against a snapshot of what was last synced. */
+const SYNC_DEFAULT_SERVER = '';            // set once the Worker is deployed
+const SYNC_CFG_KEY = 'dosed_sync';
+const SYNC_PASS_ALPHABET = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';
+let syncKey = null;                         // CryptoKey for this session
+let syncBusy = false;
+let syncTimer = null;
+let syncApplying = false;                   // true while applying remote changes
+
+function getSyncCfg() {
+  try { return JSON.parse(localStorage.getItem(SYNC_CFG_KEY) || 'null'); } catch (e) { return null; }
+}
+function setSyncCfg(cfg) {
+  try {
+    if (cfg) localStorage.setItem(SYNC_CFG_KEY, JSON.stringify(cfg));
+    else localStorage.removeItem(SYNC_CFG_KEY);
+  } catch (e) { console.error('Sync settings not saved', e); }
+}
+
+function generateFamilyPasscode() {
+  const bytes = crypto.getRandomValues(new Uint8Array(16));
+  const chars = [...bytes].map(b => SYNC_PASS_ALPHABET[b % SYNC_PASS_ALPHABET.length]).join('');
+  return chars.match(/.{4}/g).join('-');
+}
+function normalisePasscode(p) {
+  return String(p || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+}
+const toHex = buf => [...new Uint8Array(buf)].map(b => b.toString(16).padStart(2, '0')).join('');
+const toB64 = buf => btoa(String.fromCharCode(...new Uint8Array(buf)));
+const fromB64 = s => Uint8Array.from(atob(s), c => c.charCodeAt(0));
+
+async function deriveFamilyKeys(passcode) {
+  const norm = normalisePasscode(passcode);
+  if (norm.length < 12) throw new Error('Passcode too short');
+  const base = await crypto.subtle.importKey('raw', new TextEncoder().encode(norm), 'PBKDF2', false, ['deriveBits']);
+  const bits = await crypto.subtle.deriveBits(
+    { name: 'PBKDF2', hash: 'SHA-256', salt: new TextEncoder().encode('dosed-family-sync-v1'), iterations: 310000 },
+    base, 512);
+  const roomId = toHex(await crypto.subtle.digest('SHA-256', bits.slice(0, 32)));
+  const keyRaw = bits.slice(32, 64);
+  return { roomId, keyRaw: toB64(keyRaw) };
+}
+async function loadSyncKey(cfg) {
+  if (!syncKey && cfg && cfg.keyRaw) {
+    syncKey = await crypto.subtle.importKey('raw', fromB64(cfg.keyRaw), 'AES-GCM', false, ['encrypt', 'decrypt']);
+  }
+  return syncKey;
+}
+async function encryptItem(obj) {
+  const iv = crypto.getRandomValues(new Uint8Array(12));
+  const ct = await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, syncKey, new TextEncoder().encode(JSON.stringify(obj)));
+  return toB64(iv) + '.' + toB64(ct);
+}
+async function decryptItem(blob) {
+  const [iv, ct] = String(blob).split('.');
+  const pt = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: fromB64(iv) }, syncKey, fromB64(ct));
+  return JSON.parse(new TextDecoder().decode(pt));
+}
+function itemHash(obj) {
+  // FNV-1a over the JSON: cheap change detection
+  const str = JSON.stringify(obj);
+  let h = 0x811c9dc5;
+  for (let i = 0; i < str.length; i++) { h ^= str.charCodeAt(i); h = Math.imul(h, 0x01000193); }
+  return (h >>> 0).toString(36) + ':' + str.length;
+}
+const SYNC_TYPES = { c: 'children', r: 'records', p: 'prescriptions' };
+function currentSyncItems() {
+  const map = new Map();
+  Object.entries(SYNC_TYPES).forEach(([t, key]) => state[key].forEach(obj => { if (obj && obj.id) map.set(`${t}:${obj.id}`, { t, d: obj }); }));
+  return map;
+}
+
+async function syncRequest(cfg, path, opts = {}) {
+  const res = await fetch(cfg.server.replace(/\/+$/, '') + path, { ...opts, headers: { 'Content-Type': 'application/json' } });
+  if (!res.ok) throw new Error(`Sync server ${res.status}`);
+  return res.json();
+}
+
+async function pullAll(cfg, since) {
+  const out = [];
+  let last = since;
+  for (let guard = 0; guard < 500; guard++) {
+    const r = await syncRequest(cfg, `/v1/rooms/${cfg.roomId}/pull?since=${last}`);
+    out.push(...r.items);
+    last = r.last;
+    if (!r.more) break;
+  }
+  return { items: out, last };
+}
+
+// Apply one remote item to local state. Returns true if state changed.
+function applyRemoteItem(id, payload, cfg) {
+  const t = id.split(':')[0];
+  const key = SYNC_TYPES[t];
+  if (!key) return false;
+  const localId = id.slice(t.length + 1);
+  const arr = state[key];
+  const idx = arr.findIndex(o => o.id === localId);
+  const local = idx >= 0 ? arr[idx] : null;
+  const snapHash = cfg.snapshot[id];
+  const localChanged = local ? itemHash(local) !== snapHash : snapHash !== undefined;
+  const localTime = (cfg.mtime || {})[id] || 0;
+  if (localChanged && localTime > (payload.u || 0)) return false; // keep the newer local edit; it will be pushed
+  if (payload.del) {
+    if (idx >= 0) arr.splice(idx, 1);
+    delete cfg.snapshot[id];
+    return idx >= 0;
+  }
+  if (payload.d && payload.d.photoOmitted && local && local.photo) payload.d.photo = local.photo;
+  if (local && itemHash(local) === itemHash(payload.d)) { cfg.snapshot[id] = itemHash(local); return false; }
+  if (idx >= 0) arr[idx] = payload.d; else arr.push(payload.d);
+  cfg.snapshot[id] = itemHash(payload.d);
+  return true;
+}
+
+async function syncNow({ quiet = true } = {}) {
+  const cfg = getSyncCfg();
+  if (!cfg || !cfg.server || !cfg.roomId) return;
+  if (syncBusy) { scheduleSync(2000); return; }
+  if (!navigator.onLine) { cfg.status = 'offline'; setSyncCfg(cfg); renderSyncStatus(); return; }
+  syncBusy = true;
+  try {
+    await loadSyncKey(cfg);
+    cfg.snapshot = cfg.snapshot || {};
+    cfg.mtime = cfg.mtime || {};
+    // Note local edits made since the last sync (for conflict resolution)
+    const now = Date.now();
+    const items = currentSyncItems();
+    items.forEach((v, id) => { if (cfg.snapshot[id] !== itemHash(v.d) && !cfg.mtime[id]) cfg.mtime[id] = now; });
+    Object.keys(cfg.snapshot).forEach(id => { if (!items.has(id) && !cfg.mtime[id]) cfg.mtime[id] = now; });
+
+    // 1. Pull
+    const { items: remote, last } = await pullAll(cfg, cfg.seq || 0);
+    let changed = false;
+    for (const it of remote) {
+      let payload;
+      try { payload = await decryptItem(it.blob); } catch (e) { continue; } // wrong key or corrupt: ignore
+      if (applyRemoteItem(it.id, payload, cfg)) changed = true;
+    }
+    cfg.seq = last;
+
+    // 2. Push local changes (new, edited, deleted)
+    const pending = [];
+    currentSyncItems().forEach((v, id) => {
+      if (cfg.snapshot[id] !== itemHash(v.d)) pending.push({ id, payload: { t: v.t, d: v.d, u: cfg.mtime[id] || now }, hash: itemHash(v.d) });
+    });
+    const live = currentSyncItems();
+    Object.keys(cfg.snapshot).forEach(id => {
+      if (!live.has(id)) pending.push({ id, payload: { t: id.split(':')[0], del: true, u: cfg.mtime[id] || now }, hash: undefined });
+    });
+    for (let i = 0; i < pending.length; i += 25) {
+      const batch = pending.slice(i, i + 25);
+      const body = [];
+      for (const p of batch) {
+        let blob = await encryptItem(p.payload);
+        if (blob.length > 1400000 && p.payload.d && p.payload.d.photo) {
+          // Very large photo: sync the record without it
+          const { photo, ...rest } = p.payload.d;
+          blob = await encryptItem({ ...p.payload, d: { ...rest, photoOmitted: true } });
+        }
+        body.push({ id: p.id, blob });
+      }
+      const r = await syncRequest(cfg, `/v1/rooms/${cfg.roomId}/push`, { method: 'POST', body: JSON.stringify({ items: body }) });
+      batch.forEach(p => {
+        if (p.hash === undefined) delete cfg.snapshot[p.id]; else cfg.snapshot[p.id] = p.hash;
+        delete cfg.mtime[p.id];
+      });
+      // Our own pushes come back on the next pull; skip them if nothing else happened in between
+      if (r.last === cfg.seq + batch.length) cfg.seq = r.last;
+    }
+    cfg.lastSync = Date.now();
+    cfg.status = 'ok';
+    cfg.error = '';
+    setSyncCfg(cfg);
+    if (changed) {
+      syncApplying = true;
+      try { saveData(state); } finally { syncApplying = false; }
+      render();
+    }
+  } catch (e) {
+    console.error('Sync failed:', e);
+    cfg.status = 'error';
+    cfg.error = String(e.message || e);
+    setSyncCfg(cfg);
+    if (!quiet) alert('Family sync failed: ' + cfg.error);
+  } finally {
+    syncBusy = false;
+    renderSyncStatus();
+  }
+}
+
+function scheduleSync(delay = 1500) {
+  if (syncApplying || !getSyncCfg()) return;
+  clearTimeout(syncTimer);
+  syncTimer = setTimeout(() => syncNow(), delay);
+}
+
+// Join an existing family (or start one). Local data is merged into the family
+// record: children matched by name, records already there (same values within
+// 15 minutes) skipped. A copy of this phone's data is kept first.
+async function setupFamilySync(passcode, server) {
+  const keys = await deriveFamilyKeys(passcode);
+  const cfg = { server: server.replace(/\/+$/, ''), roomId: keys.roomId, keyRaw: keys.keyRaw, passcode: normalisePasscode(passcode).match(/.{1,4}/g).join('-'), seq: 0, snapshot: {}, mtime: {} };
+  syncKey = null;
+  await loadSyncKey(cfg);
+  await syncRequest(cfg, '/v1/health');
+  const { items, last } = await pullAll(cfg, 0);
+  const remote = { children: [], records: [], prescriptions: [] };
+  const snapshot = {};
+  for (const it of items) {
+    let p; try { p = await decryptItem(it.blob); } catch (e) { continue; }
+    const key = SYNC_TYPES[it.id.split(':')[0]];
+    if (!key) continue;
+    const arr = remote[key];
+    const i = arr.findIndex(o => o.id === (p.d && p.d.id));
+    if (p.del) { if (i >= 0) arr.splice(i, 1); continue; }
+    if (i >= 0) arr[i] = p.d; else arr.push(p.d);
+  }
+  remote.children.forEach(o => { snapshot['c:' + o.id] = itemHash(o); });
+  remote.records.forEach(o => { snapshot['r:' + o.id] = itemHash(o); });
+  remote.prescriptions.forEach(o => { snapshot['p:' + o.id] = itemHash(o); });
+
+  let summary = { joined: remote.children.length > 0, matched: 0, addedChildren: 0, addedRecords: 0, skipped: 0 };
+  if (remote.children.length || remote.records.length) {
+    try { localStorage.setItem('dosed_pre_sync_copy', JSON.stringify({ at: Date.now(), children: state.children, records: state.records, prescriptions: state.prescriptions })); } catch (e) {}
+    const merged = { children: remote.children.slice(), records: remote.records.slice(), prescriptions: remote.prescriptions.slice() };
+    const idMap = {};
+    state.children.forEach(c => {
+      const same = merged.children.filter(r => normaliseName(r.name) === normaliseName(c.name));
+      if (same.length === 1) { idMap[c.id] = same[0].id; summary.matched++; }
+      else if (!merged.children.some(r => r.id === c.id)) { merged.children.push(c); idMap[c.id] = c.id; summary.addedChildren++; }
+      else idMap[c.id] = c.id;
+    });
+    state.records.forEach(r => {
+      const childId = idMap[r.childId] || r.childId;
+      const rec = { ...r, childId };
+      if (merged.records.some(x => x.id === r.id)) { summary.skipped++; return; }
+      if (merged.records.some(x => x.childId === childId && isSameEvent(rec, x))) { summary.skipped++; return; }
+      merged.records.push(rec); summary.addedRecords++;
+    });
+    state.prescriptions.forEach(p => {
+      const childId = idMap[p.childId] || p.childId;
+      const pr = { ...p, childId };
+      if (merged.prescriptions.some(x => x.id === p.id || (x.childId === childId && prescriptionFingerprint(x) === prescriptionFingerprint(pr)))) return;
+      merged.prescriptions.push(pr);
+    });
+    state.children = merged.children;
+    state.records = merged.records;
+    state.prescriptions = merged.prescriptions;
+  }
+  cfg.seq = last;
+  cfg.snapshot = snapshot;
+  setSyncCfg(cfg);
+  syncApplying = true;
+  try { saveData(state); } finally { syncApplying = false; }
+  render();
+  await syncNow({ quiet: false });
+  return summary;
+}
+
+function familyJoinLink(cfg) {
+  return `${location.origin}${location.pathname}#join=${encodeURIComponent(cfg.passcode)}&server=${encodeURIComponent(cfg.server)}`;
+}
+
+function renderSyncStatus() {
+  const cfg = getSyncCfg();
+  const el = document.getElementById('syncStatus');
+  const chip = document.getElementById('syncChip');
+  const on = document.getElementById('syncOn');
+  const off = document.getElementById('syncOff');
+  if (on) on.classList.toggle('hidden', !cfg);
+  if (off) off.classList.toggle('hidden', !!cfg);
+  let text = 'Off on this phone';
+  if (cfg) {
+    text = cfg.status === 'error' ? `⚠️ Not syncing: ${cfg.error}` :
+      cfg.status === 'offline' ? '⏸ Offline: will sync when connected' :
+      cfg.lastSync ? `✓ Synced ${describeAgo(cfg.lastSync) === 'today' ? formatTime(new Date(cfg.lastSync).toISOString()) : describeAgo(cfg.lastSync)}` : 'Connecting…';
+  }
+  if (el) el.textContent = text;
+  if (chip) {
+    chip.classList.toggle('hidden', !cfg);
+    chip.textContent = cfg ? (cfg.status === 'error' ? '⚠️ Family sync: not syncing' : `🔄 Family sync ${cfg.lastSync ? '· ' + formatTime(new Date(cfg.lastSync).toISOString()) : ''}`) : '';
+  }
+}
+
+function openFamilySyncModal(mode) {
+  const cfg = getSyncCfg();
+  if (mode === 'share' && cfg) {
+    const link = familyJoinLink(cfg);
+    openModal(`
+      <div class="flex justify-between items-center mb-3">
+        <h3 class="text-xl font-semibold">Family passcode</h3>
+        <button class="btn-modal-close text-gray-500 hover:text-gray-700"><i data-lucide="x"></i></button>
+      </div>
+      <p class="text-sm text-gray-700 mb-2">On the other phone: Data Management → Family sync → <b>Join with a passcode</b>, and enter:</p>
+      <div class="text-2xl font-mono font-bold text-center tracking-wider bg-gray-100 rounded p-3 mb-3 select-all">${escapeHtml(cfg.passcode)}</div>
+      <p class="text-xs text-gray-600 mb-3">Anyone with this passcode can see and change your family's records. Share it only with caregivers, e.g. in a private WhatsApp message.</p>
+      <div class="space-y-2">
+        <button id="btnSendJoinLink" class="w-full bg-green-600 text-white px-4 py-2 rounded">Send join link via WhatsApp</button>
+        <button id="btnCopyPasscode" class="w-full bg-gray-200 px-4 py-2 rounded">Copy passcode</button>
+      </div>`, () => {});
+    document.getElementById('btnSendJoinLink').onclick = () => {
+      window.open(`https://wa.me/?text=${encodeURIComponent('Join our Dosed family sync: ' + link + '\n\nOr in Dosed: Data Management → Family sync → Join with a passcode: ' + cfg.passcode)}`, '_blank');
+    };
+    document.getElementById('btnCopyPasscode').onclick = async () => {
+      try { await navigator.clipboard.writeText(cfg.passcode); showToast('✓ Passcode copied', 'success'); } catch (e) { prompt('Passcode:', cfg.passcode); }
+    };
+    if (typeof lucide !== 'undefined') lucide.createIcons();
+    return;
+  }
+  const isNew = mode === 'new';
+  const pass = isNew ? generateFamilyPasscode() : (mode && mode.passcode) || '';
+  const server = (mode && mode.server) || (cfg && cfg.server) || SYNC_DEFAULT_SERVER;
+  openModal(`
+    <div class="flex justify-between items-center mb-3">
+      <h3 class="text-xl font-semibold">${isNew ? 'Start family sync' : 'Join family sync'}</h3>
+      <button class="btn-modal-close text-gray-500 hover:text-gray-700"><i data-lucide="x"></i></button>
+    </div>
+    <p class="text-sm text-gray-700 mb-3">${isNew
+      ? 'This phone\'s children and records become the family record. Then share the passcode with the other caregiver.'
+      : 'This phone\'s data is merged into the family record: children are matched by name and anything already there is skipped. Nothing is deleted.'}</p>
+    <label class="block text-sm font-medium">Family passcode
+      <input id="syncPass" class="mt-1 w-full border rounded px-3 py-2 font-mono text-lg tracking-wider" value="${escapeAttr(pass)}" ${isNew ? 'readonly' : ''} placeholder="XXXX-XXXX-XXXX-XXXX" autocapitalize="characters" autocomplete="off">
+    </label>
+    <label class="block text-sm font-medium mt-3 ${server && SYNC_DEFAULT_SERVER && server === SYNC_DEFAULT_SERVER ? 'hidden' : ''}">Sync server address
+      <input id="syncServer" class="mt-1 w-full border rounded px-3 py-2 text-sm" value="${escapeAttr(server)}" placeholder="https://dosed-sync.yourname.workers.dev" inputmode="url">
+    </label>
+    <p class="text-xs text-gray-600 mt-2">🔒 Records are encrypted on this phone with the passcode before they leave it. The sync server can't read them. If the passcode is lost, set up sync again with a new one.</p>
+    <div class="flex gap-2 mt-4">
+      <button id="btnSyncGo" class="flex-1 bg-[#004680] text-white px-4 py-2 rounded">${isNew ? 'Start' : 'Join'}</button>
+      <button class="btn-modal-close flex-1 bg-gray-300 text-gray-700 px-4 py-2 rounded">Cancel</button>
+    </div>`, () => {});
+  document.getElementById('btnSyncGo').onclick = async () => {
+    const p = document.getElementById('syncPass').value;
+    const srv = (document.getElementById('syncServer').value || '').trim();
+    if (normalisePasscode(p).length < 12) { alert('Please enter the full passcode (16 letters and numbers).'); return; }
+    if (!/^https:\/\/|^http:\/\/localhost/.test(srv)) { alert('Please enter the sync server address (starts with https://).'); return; }
+    const btn = document.getElementById('btnSyncGo');
+    btn.disabled = true; btn.textContent = 'Connecting…';
+    try {
+      const s = await setupFamilySync(p, srv);
+      closeModal();
+      if (isNew && s.joined) alert('That passcode is already in use by a family record. This phone has joined it.');
+      alert(s.joined
+        ? `✓ Joined family sync.\n\n• Children matched by name: ${s.matched}\n• New children added: ${s.addedChildren}\n• Records added from this phone: ${s.addedRecords}\n• Already there (skipped): ${s.skipped}`
+        : '✓ Family sync started. Now share the passcode with the other caregiver (Data Management → Family sync → Share passcode).');
+      if (isNew) openFamilySyncModal('share');
+    } catch (e) {
+      console.error(e);
+      btn.disabled = false; btn.textContent = isNew ? 'Start' : 'Join';
+      alert("Couldn't connect to the sync server: " + (e.message || e));
+    }
+  };
+  if (typeof lucide !== 'undefined') lucide.createIcons();
+}
+
+function handleJoinLink() {
+  const params = new URLSearchParams(location.hash.replace(/^#/, ''));
+  const pass = params.get('join');
+  if (!pass) return;
+  const server = params.get('server') || SYNC_DEFAULT_SERVER;
+  history.replaceState({}, document.title, location.pathname);
+  const cfg = getSyncCfg();
+  if (cfg && cfg.passcode === normalisePasscode(pass).match(/.{1,4}/g).join('-')) { showToast('✓ Already in this family sync', 'success'); return; }
+  openFamilySyncModal({ passcode: pass, server });
+}
+
+/* ===========================
    v12.13: Import from WhatsApp
    =========================== */
 /* Many families log illness in a WhatsApp chat ("Zach 38.6 10ml calpol").
@@ -5704,8 +6109,24 @@ renderDosingMode();
 
 // v12.11: refresh countdowns and meters as soon as the app is reopened
 document.addEventListener('visibilitychange', () => {
-  if (!document.hidden) { try { render(); } catch (e) {} }
+  if (!document.hidden) { try { render(); } catch (e) {} try { syncNow(); } catch (e) {} }
 });
+
+// v12.15: family sync
+document.getElementById('btnSyncNew').onclick = () => openFamilySyncModal('new');
+document.getElementById('btnSyncJoin').onclick = () => openFamilySyncModal('join');
+document.getElementById('btnSyncNow').onclick = () => syncNow({ quiet: false });
+document.getElementById('btnSyncShare').onclick = () => openFamilySyncModal('share');
+document.getElementById('btnSyncOff').onclick = () => {
+  if (!confirm('Turn off family sync on this phone?\n\nThis phone keeps its records but stops sharing. The other phone is not affected. You can join again with the passcode.')) return;
+  setSyncCfg(null); syncKey = null; renderSyncStatus();
+};
+renderSyncStatus();
+handleJoinLink();
+window.addEventListener('hashchange', handleJoinLink);
+setTimeout(() => syncNow(), 500);
+setInterval(() => { if (!document.hidden) syncNow(); }, 30000);
+window.addEventListener('online', () => syncNow());
 
 // v12.8: backup & restore
 document.getElementById('btnBackupNow').onclick = () => backupNow();
