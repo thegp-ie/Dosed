@@ -965,7 +965,7 @@ if (typeof lucide === 'undefined') {
 
 /* Release info: update these two lines (only) for each release.
    The header badge and date are filled in from here. */
-const APP_VERSION = '12.15';
+const APP_VERSION = '12.16';
 const APP_RELEASE_DATE = 'December 2026';
 
 const STORAGE_KEYS = {
@@ -4770,7 +4770,7 @@ function planImport(shareData) {
    server only sees a room id (a hash of the passcode) and ciphertext.
    Each phone pulls changes since its last sync, then pushes its own changes
    (including deletions), comparing against a snapshot of what was last synced. */
-const SYNC_DEFAULT_SERVER = '';            // set once the Worker is deployed
+const SYNC_DEFAULT_SERVER = 'https://dosed-sync.www-thegp-ie.workers.dev'; // family sync Worker (sync-worker/)
 const SYNC_CFG_KEY = 'dosed_sync';
 const SYNC_PASS_ALPHABET = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';
 let syncKey = null;                         // CryptoKey for this session
