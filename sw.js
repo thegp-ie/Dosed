@@ -7,7 +7,7 @@
  * - Third-party libraries (versioned CDN URLs) are cache-first.
  * - Bump CACHE_VERSION on every release so old caches are cleared.
  */
-const CACHE_VERSION = 'v12.16';
+const CACHE_VERSION = 'v12.17';
 const CACHE_NAME = `dosed-${CACHE_VERSION}`;
 
 const APP_SHELL = [
@@ -59,7 +59,9 @@ async function networkFirst(request) {
   const url = new URL(request.url);
   const cacheKey = url.origin + url.pathname;
   try {
-    const response = await fetch(request);
+    // 'no-cache' revalidates with the server (cheap: ETag) instead of using the
+    // browser's 10-minute HTTP cache, so a new release shows up on the next open.
+    const response = await fetch(request, { cache: 'no-cache' });
     if (response && response.ok) {
       cache.put(cacheKey, response.clone());
     }

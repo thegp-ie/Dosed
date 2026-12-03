@@ -2,6 +2,11 @@
 
 Newest first. Older notes: `CHANGELOG_v11.md`, `CHANGELOG_v10.md`.
 
+## v12.17 — Updates show up straight away
+- The offline service worker now checks with the server for a newer version on
+  every open (when online), instead of using the browser's 10-minute cache, so a
+  new release appears the next time the app is opened.
+
 ## v12.16 — Family sync server address built in
 - The sync server address (https://dosed-sync.www-thegp-ie.workers.dev) is now the
   default, so starting or joining family sync only needs the passcode.
