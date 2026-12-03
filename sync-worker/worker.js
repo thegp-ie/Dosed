@@ -1,14 +1,11 @@
-/**
- * Dosed family sync — Cloudflare Worker (D1 database bound as `DB`).
- *
- * Stores encrypted items for a "room". The phone derives the room id and the
- * encryption key from the family passcode, so this server only ever sees
- * random-looking ids and ciphertext. It cannot read or link any health data.
- *
- *   GET  /v1/health
- *   GET  /v1/rooms/:room/pull?since=SEQ        -> { items:[{id,seq,blob}], last, more }
- *   POST /v1/rooms/:room/push  {items:[{id,blob}]} -> { last }
- */
+// Dosed family sync - Cloudflare Worker (D1 database bound as DB).
+// Stores encrypted items for a "room". The phone derives the room id and the
+// encryption key from the family passcode, so this server only sees
+// random-looking ids and ciphertext.
+//   GET  /v1/health
+//   GET  /v1/rooms/:room/pull?since=SEQ           -> { items:[{id,seq,blob}], last, more }
+//   POST /v1/rooms/:room/push  {items:[{id,blob}]} -> { last }
+// Line comments only: the dashboard editor auto-closes block comments when pasting.
 const ALLOWED_ORIGINS = [
   'https://thegp-ie.github.io',
   'http://localhost:8765', 'http://localhost:8790' // local testing

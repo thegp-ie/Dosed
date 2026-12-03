@@ -2,6 +2,10 @@
 
 Newest first. Older notes: `CHANGELOG_v11.md`, `CHANGELOG_v10.md`.
 
+## v12.16 — Family sync server address built in
+- The sync server address (https://dosed-sync.www-thegp-ie.workers.dev) is now the
+  default, so starting or joining family sync only needs the passcode.
+
 ## v12.15 — Family sync with a passcode (encrypted)
 - **One live record across caregivers' phones.** Data Management → 👨‍👩‍👧 Family
   sync → Start family sync creates a passcode (XXXX-XXXX-XXXX-XXXX). The other phone
