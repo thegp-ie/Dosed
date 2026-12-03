@@ -965,7 +965,7 @@ if (typeof lucide === 'undefined') {
 
 /* Release info: update these two lines (only) for each release.
    The header badge and date are filled in from here. */
-const APP_VERSION = '12.17';
+const APP_VERSION = '12.18';
 const APP_RELEASE_DATE = 'December 2026';
 
 const STORAGE_KEYS = {
@@ -4797,7 +4797,14 @@ function normalisePasscode(p) {
   return String(p || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
 }
 const toHex = buf => [...new Uint8Array(buf)].map(b => b.toString(16).padStart(2, '0')).join('');
-const toB64 = buf => btoa(String.fromCharCode(...new Uint8Array(buf)));
+// Chunked: spreading a large buffer (e.g. a record with a photo) into
+// String.fromCharCode overflows the call stack.
+const toB64 = buf => {
+  const bytes = new Uint8Array(buf);
+  let bin = '';
+  for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000));
+  return btoa(bin);
+};
 const fromB64 = s => Uint8Array.from(atob(s), c => c.charCodeAt(0));
 
 async function deriveFamilyKeys(passcode) {
@@ -4919,18 +4926,27 @@ async function syncNow({ quiet = true } = {}) {
     Object.keys(cfg.snapshot).forEach(id => {
       if (!live.has(id)) pending.push({ id, payload: { t: id.split(':')[0], del: true, u: cfg.mtime[id] || now }, hash: undefined });
     });
-    for (let i = 0; i < pending.length; i += 25) {
-      const batch = pending.slice(i, i + 25);
-      const body = [];
-      for (const p of batch) {
-        let blob = await encryptItem(p.payload);
-        if (blob.length > 1400000 && p.payload.d && p.payload.d.photo) {
-          // Very large photo: sync the record without it
-          const { photo, ...rest } = p.payload.d;
-          blob = await encryptItem({ ...p.payload, d: { ...rest, photoOmitted: true } });
-        }
-        body.push({ id: p.id, blob });
+    // Encrypt, then send in batches of at most 25 items and ~3 MB (server limit 8 MB)
+    const encrypted = [];
+    for (const p of pending) {
+      let blob = await encryptItem(p.payload);
+      if (blob.length > 1400000 && p.payload.d && p.payload.d.photo) {
+        // Very large photo: sync the record without it
+        const { photo, ...rest } = p.payload.d;
+        blob = await encryptItem({ ...p.payload, d: { ...rest, photoOmitted: true } });
       }
+      encrypted.push({ p, blob });
+    }
+    const batches = [];
+    let cur = [], size = 0;
+    for (const e of encrypted) {
+      if (cur.length && (cur.length >= 25 || size + e.blob.length > 3000000)) { batches.push(cur); cur = []; size = 0; }
+      cur.push(e); size += e.blob.length;
+    }
+    if (cur.length) batches.push(cur);
+    for (const group of batches) {
+      const batch = group.map(e => e.p);
+      const body = group.map(e => ({ id: e.p.id, blob: e.blob }));
       const r = await syncRequest(cfg, `/v1/rooms/${cfg.roomId}/push`, { method: 'POST', body: JSON.stringify({ items: body }) });
       batch.forEach(p => {
         if (p.hash === undefined) delete cfg.snapshot[p.id]; else cfg.snapshot[p.id] = p.hash;

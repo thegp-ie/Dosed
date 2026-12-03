@@ -2,6 +2,12 @@
 
 Newest first. Older notes: `CHANGELOG_v11.md`, `CHANGELOG_v10.md`.
 
+## v12.18 — Family sync fix for records with photos
+- Fixed "Maximum call stack size exceeded" when starting family sync on a phone with
+  photo records: large items are now converted for encryption in chunks.
+- Uploads are split into batches of at most ~3 MB, within the server's limit.
+- Very large photos (over about 1 MB) sync as the record without the picture.
+
 ## v12.17 — Updates show up straight away
 - The offline service worker now checks with the server for a newer version on
   every open (when online), instead of using the browser's 10-minute cache, so a
